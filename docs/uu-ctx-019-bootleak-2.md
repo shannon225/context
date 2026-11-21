@@ -1,10 +1,19 @@
-# CTX-019 — Bootleak 2.0 canonical plan, revision 2 (approved)
+# CTX-019 — Bootleak 2.0 canonical plan, revision 3 (amends approved revision 2)
 
-- **Status: approved by Ariana on 2026-11-14; frozen for implementation/review.** Approved together with guide r1 and the revised checklist. Current execution scope is CTX019-001 through CTX019-003; Part 2 parameters retain their separate decision checkpoint.
+- **Revision 3 status: three amendments approved by Ariana on 2026-11-21** ("let's add those three ammendments to r3"), listed under "Revision 3 amendments" below; they were proposed after comparing `ctx020` with `bootleak2`. Everything else in revision 2 stays in force.
+- **Revision 2 status: approved by Ariana on 2026-11-14; frozen for implementation/review.** Approved together with guide r1 and the revised checklist. Current execution scope is CTX019-001 through CTX019-003; Part 2 parameters retain their separate decision checkpoint.
 - Google implementation record: https://docs.google.com/document/d/1VT-sY1rvrERuoMl1OY4to79TicAT01Rtq8mheJy0B04/edit — approved guide r1, 2026-11-14 (Docs revision ID `AHj4eMSZJhcv9hz96icJcBkelR7Fv2FIiTKssi-YM4ew1Y3pQFjERwnRf-mcQMWuIKj5BxfwRL1qbjksHt1WI_IXZmc3f1rZiSkIwfs-44Q`).
 - Checklist and log: `TASKS.md`, section "CTX-019 — Bootleak 2.0".
 - Branch: `bootleak2`, created 2026-11-13 from `ariana/scoring` at `7d0f5240411e8177db4744bcc6500166f9e5255a` (includes the BOOTLEAK fixes).
 - Dependencies, unchanged: EncyclopeDIA 6.9.23 and msrawjava-core-nolice 26.7.31 (from `pom.xml`); Java 17; JUnit 4.
+
+## Revision 3 amendments (2026-11-21)
+
+Source: read-only comparison of `origin/ctx020` (`836bbd5`) with `bootleak2` (`e3a3746`); evidence and limits are in the `TASKS.md` log for 2026-11-21. CTX-020 scores assay targets, entrapments and matched decoys over the whole acquired run and keeps the bootstrapper's RT windows as metadata; it adds no scans to the masked `.dia`. Part 2's requirement that target RT intervals cover observed peak bounds therefore still stands.
+
+1. **Pilot scoring-policy conditions and detections (CTX019-014).** Every pilot yield or "targets with no MS2" count names its scoring policy: the scheduled-window policy or CTX-020's full-gradient policy. Where CTX-020 output exists (merged `ctx020` code), use `<base>_assay.detections.tsv` (DETECTED / NOT_DETECTED / NO_REFERENCE) to count assay rows with no applicable MS2. Yields from the two policies are not pooled or compared as if they were the same measurement.
+2. **Entrapment separation against observed bounds (CTX019-014/015).** Under full-gradient scoring an entrapment is scored on any retained scan at its m/z, so entrapment signal in retained scans matters more. The pilot evaluates the existing RT-separation rule against each entrapment's observed peak bounds (not only library RT plus a half-window) and against retained-scan overlap with the target windows, and reports how many entrapments would change status. This is a measurement, not a pass/fail promise. Ariana decides at CTX019-015 whether and how the rule changes; no rule change is approved by this amendment.
+3. **Notation and duplicate-key tests (CTX019-017).** Tests for the reassignment step show that a reassigned entrapment keeps the bootstrapper's unique accurate modified-sequence notation (for example N-terminal acetylation written after residue 1, as `AminoAcidConstants`/`getAccuratePeptideModSeq` produce it), that no peptide-plus-charge key repeats within an assay, and that `_assay.txt` and `_entrapment_assignments.tsv` columns are unchanged. This preserves CTX-020's row matching.
 
 ## Intent
 
@@ -91,6 +100,7 @@
 - [ ] README updated; affected older outputs explained.
 - [ ] Pilot results presented; Ariana's decisions on centering, RT-bound use, capacity and matching limits recorded, with a revised approval checkpoint if material parameters differ from this plan.
 - [ ] The pilot reports a justified capacity range, target concurrency, target yield and complete-entrapment assignment rate on the supplied data, with timing and failure cases; Ariana approves final parameters before implementation of Part 2.
+- [ ] Pilot results name the scoring policy behind every yield; the entrapment-separation comparison against observed bounds and retained-scan overlap is reported (Revision 3, amendments 1 and 2).
 - [ ] Entries whose library RT falls outside observed peak bounds are excluded from both reference and entrapment selection; the excluded count and any consequent infeasibility are reported clearly.
 - [ ] For any approved Part 2 implementation, no cycle exceeds the approved target cap; every scheduled target RT interval covers its accepted observed lower and upper peak bounds; every target has the requested number of distinct, eligible entrapments, including a case that needs reassignment; seeded runs are reproducible and impossible `numberOfPeptides` or trap requests fail clearly, without silently reducing them.
 - [ ] Until Useful review findings, dispositions and residual risks recorded; Ariana's final review; Report written under `docs/reports/` in the repository.
