@@ -436,13 +436,18 @@ public class EncyclopediaTwo {
 			int rangesFinished = 0;
 			float numberOfTasks = 2.0f + ranges.size();
 
-			ArrayList<LibraryEntry> nextEntries=library.getEntries(ranges.get(0), useSqrt, parameters.getAAConstants());
-			ArrayList<FragmentScan> nextStripes=stripefile.getStripes(ranges.get(0).getMiddle(), -Float.MAX_VALUE, Float.MAX_VALUE, useSqrt);
+			ArrayList<LibraryEntry> nextEntries=ranges.isEmpty() ? new ArrayList<>() : library.getEntries(ranges.get(0), useSqrt, parameters.getAAConstants());
+			ArrayList<FragmentScan> nextStripes=ranges.isEmpty() ? new ArrayList<>() : stripefile.getStripes(ranges.get(0).getMiddle(), -Float.MAX_VALUE, Float.MAX_VALUE, useSqrt);
 
 			for (int rangeIndex = 0; rangeIndex < ranges.size(); rangeIndex++) {
 				Range range=ranges.get(rangeIndex);
 			ArrayList<LibraryEntry> entries=nextEntries;
 			ArrayList<FragmentScan> stripes=nextStripes;
+				// Advance even when the current range is skipped below.
+				if (rangeIndex+1<ranges.size()) {
+					nextEntries=library.getEntries(ranges.get(rangeIndex+1), useSqrt, parameters.getAAConstants());
+					nextStripes=stripefile.getStripes(ranges.get(rangeIndex+1).getMiddle(), -Float.MAX_VALUE, Float.MAX_VALUE, useSqrt);
+				}
 			HashMap<MatchedDecoyKey, LibraryEntry> mappedDecoys=new HashMap<>();
 			if (decoyStrategy.usesPredictedDecoys()) {
 				mappedDecoys=((MatchedDecoyLibrary)library).getMappedDecoyEntries(range, useSqrt, parameters.getAAConstants());
@@ -467,7 +472,10 @@ public class EncyclopediaTwo {
 
 				Collections.sort(stripes);
 
-				if (stripes.size() < 10) {
+				boolean sparseRange = stripes.size() < 10;
+				boolean assayProcessing = taskFactory instanceof ContextEncyclopediaScoringFactory
+						&& ((ContextEncyclopediaScoringFactory) taskFactory).hasAssays();
+				if (sparseRange && !assayProcessing) {
 					// A stripe with very few scans indicates that either
 					// the file is bad, or this is DDA data. Similar to
 					// above, we simply skip this stripe.
@@ -487,6 +495,7 @@ public class EncyclopediaTwo {
 					int count = 0;
 
 					for (LibraryEntry entry : entries) {
+						if (sparseRange && !((ContextEncyclopediaScoringFactory) taskFactory).isAssayTarget(entry)) continue;
 						count++;
 						ArrayList<LibraryEntry> tasks = getTargetAndPrimaryDecoy(entry, decoyStrategy, mappedDecoys, parameters);
 
@@ -524,11 +533,6 @@ public class EncyclopediaTwo {
 					scoringTasks.add(executor.submit(taskFactory.getScoringTask(scorer, tasks, localStripes, range, dutyCycle, precursors, resultsQueue)));
 				}
 
-				if (rangeIndex+1<ranges.size()) {
-					nextEntries=library.getEntries(ranges.get(rangeIndex+1), useSqrt, parameters.getAAConstants());
-					nextStripes=stripefile.getStripes(ranges.get(rangeIndex+1).getMiddle(), -Float.MAX_VALUE, Float.MAX_VALUE, useSqrt);
-				}
-
 				executor.shutdown();
 				while (!executor.isTerminated()) {
 					Logger.logLine(workQueue.size() + " peptides remaining for " + range + "...");
@@ -550,6 +554,14 @@ public class EncyclopediaTwo {
 			}
 
 			rangesFinished++;
+		}
+
+		if (taskFactory instanceof ContextEncyclopediaScoringFactory contextFactory) {
+			contextFactory.completeAssays(library, scorer, resultsQueue, selectionConsumer);
+			if (contextFactory.hasAssays()) {
+				// Let the existing serializer emit its schema even when no feature was scored.
+				resultsQueue.add(new edu.washington.gs.maccoss.encyclopedia.algorithms.TDCPeptideScoringResult());
+			}
 		}
 
 		progress.update("Organizing results", (1.0f+rangesFinished)/numberOfTasks);
