@@ -2,6 +2,7 @@ package org.searlelab.context;
 
 import java.util.Arrays;
 
+import org.searlelab.context.io.BootstrapCapacityProbe;
 import org.searlelab.context.io.ContextFeatureScorer;
 import org.searlelab.context.io.MassListDecoyGenerator;
 import org.searlelab.context.io.ScribeTwoFeatureScorerCLI;
@@ -44,6 +45,9 @@ public class Context {
 		case "bootstrap":
 			TargetedBootstrapperCLI.main(remaining);
 			break;
+		case "bootstrap-capacity":
+			BootstrapCapacityProbe.main(remaining);
+			break;
 		case "decoys":
 			MassListDecoyGenerator.main(remaining);
 			break;
@@ -76,6 +80,7 @@ public class Context {
 		System.out.println("  scribe-features  score and partition one ScribeTwo acquisition or a seeded folder");
 		System.out.println("  scribe-context   run scribe-features, then train and apply the Context LDA");
 		System.out.println("  bootstrap    build a targeted assay / mass list from a library");
+		System.out.println("  bootstrap-capacity  trace target scheduling and library coverage across draws");
 		System.out.println("  decoys       add entrapment decoys to an assay that only lists targets");
 		System.out.println();
 		System.out.println("Raw Percolator and mProphet runs accept -i, -l, -f, and -massList.");
