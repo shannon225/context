@@ -77,6 +77,25 @@ public class TargetedBootstrapperTest {
 		}
 	}
 
+	@Test
+	public void maskedFileStoresOnlyTheInputFileNameNotItsDirectory() throws Throwable {
+		String marker = "ctx019-path-marker-9f3a1c";
+		Path testDirectory = tempFolder.newFolder(marker).toPath();
+		String library = Paths.get(Objects.requireNonNull(getClass().getResource("/org/searlelab/context/io/IL2_and_IL15_Combo.elib")).toURI()).toString();
+		Path testDIAPath = testDirectory.resolve("IL2A_GPFDIA_0combined.dia");
+		Files.copy(Paths.get(Objects.requireNonNull(getClass().getResource("/org/searlelab/context/io/IL2A_GPFDIA_0combined_masked0_assay.dia")).toURI()), testDIAPath);
+
+		new TargetedBootstrapper().execute(library, testDIAPath.toString(), 1, 1, 0.5f, 1.0, 1);
+
+		byte[] masked = Files.readAllBytes(testDirectory.resolve("IL2A_GPFDIA_0combined_masked1_assay.dia"));
+		String text = new String(masked, java.nio.charset.StandardCharsets.ISO_8859_1);
+		assertFalse("The masked file holds the input directory name.", text.contains(marker));
+		assertFalse("The masked file holds the absolute input directory.", text.contains(testDirectory.toAbsolutePath().toString()));
+		// Older code left the start of the absolute path in unused space of the metadata page, where later rows can overwrite its tail, so also check the leading directories.
+		assertFalse("The masked file holds the start of the absolute input path.", text.contains(tempFolder.getRoot().getParentFile().getAbsolutePath()));
+		assertTrue("The masked file should still record the input file name.", text.contains("IL2A_GPFDIA_0combined.dia"));
+	}
+
 	private static Set<String> temporaryLibraryCopies() throws IOException {
 		try (Stream<Path> files = Files.list(Paths.get(System.getProperty("java.io.tmpdir")))) {
 			return files.map(p -> p.getFileName().toString()).filter(n -> n.startsWith("encyclopedia_") && n.endsWith(".elib"))
