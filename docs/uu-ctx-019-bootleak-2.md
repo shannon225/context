@@ -1,7 +1,162 @@
-# CTX-019 — Bootleak 2.0 canonical plan, revision 3 (amends approved revision 2)
+# CTX-019 — Bootleak 2.0 canonical plan, revision 7
+
+Ariana approved the concrete Part 2 specification and checklist in chat on 2026-11-22 at CTX019-015. Revision 7 governs the opt-in Part 2 implementation. The approved revision 6 text and earlier revisions follow for history and Part 1 context.
+
+## Result we will implement
+
+An explicitly enabled bootstrap mode will select a requested number of distinct modified target peptides using fixed apex-centered RT schedules, an explicit combined-fraction concurrent-peptide limit, one of two stored-window coverage rules, and deterministic reassignment of entrapments. It will write a separate masked DIA file containing selected original scans. Existing invocations retain current selection, file formats, seed-state fixes and filename-metadata behavior.
+
+### Decisions Ariana has confirmed
+
+| Item | Agreed behavior |
+|---|---|
+| Concurrent-peptide limit | User supplies the maximum number of simultaneously scheduled target peptides across **all combined fractions**. Count a target once even if a stored window is shared or appears in multiple fractions. Entrapments add no scheduled slots. No K parameter or automatic instrument-model capacity calculation. |
+| Two target-eligibility modes | **m1:** precursor and calculated M+1 are inside the same stored mass window. **m1-edge03:** additionally require the precursor to be at least 0.3 m/z from the nearer window edge. Test both; do not require M+2. |
+| RT center and width | Use the matched library/DIA-derived RT center supplied by the library. One fixed RT half-width applies to every selected peptide; default remains 0.5 min. Do not shift centers, add per-peptide padding, clamp schedules or widen individual schedules. |
+| Peak coverage | Exclude targets whose measured peak start/end extend beyond their fixed schedule. Exclude entries with missing/reversed bounds and those whose library RT is outside valid bounds; invalid-bound and inconsistent-RT exclusions apply to both assay roles. Report exclusions. |
+| Entrapment guards and measured peaks | Keep the fixed-interval guard test and additionally test the entrapment’s measured peak against the same buffered target interval and mass window. Reject the candidate when its precursor is in the mass guard and **either** its fixed comparison interval **or** its measured peak overlaps the time guard. Check every target. Do not exclude a candidate solely because its measured peak extends beyond its own fixed comparison interval. |
+| Entrapment identity/mass | Same charge as assigned target; modified sequence cannot equal any target or another entrapment; preserve the inclusive ±1000 ppm assignment envelope and closest-first candidate preference. |
+| Initial rollout | Opt-in. Existing positional invocations and existing execute calls keep current behavior. |
+| Assay totals and data | Requested targets and entrapments per target remain hard totals. Never silently reduce them. Original inputs remain intact. Entrapments never initiate scan copying; their checks only decide candidate eligibility. Do not delete target-derived scans, peaks or intensities because they might contain an entrapment. |
+
+## Approved implementation details
+
+1. **Require an explicit concurrency limit and explicit eligibility mode in every new-mode invocation.** There is no universal numerical default or automatic capacity estimate. A value in an example or validation run is a test setting, not an instrument recommendation.
+2. **Implement the confirmed entrapment refinement without adding a containment filter.** Use separate diagnostic flags for fixed-interval overlap and measured-peak overlap; report their intersection and total unique excluded candidates without double-counting. A broad peak safely separated from all buffered target data remains eligible even when it extends beyond its own fixed interval. This replaces the earlier proposed blanket entrapment-containment requirement.
+3. **Choose one usable stored mass range per target deterministically.** Among windows passing the selected mode and containing at least one recorded MS2 scan within the schedule, choose the greatest minimum precursor-to-edge distance, then lower start, then lower stop. If that same mass range occurs in several fractions, retain matching original scans from those fractions. Do not merge distinct ranges or count the target multiple times. This preserves the prior best-window direction while making ties and GPF duplication explicit.
+4. **Use closed intervals.** Touching scheduled endpoints count as concurrent; touching the RT guard counts as overlap; mass guard boundaries are included. Exact M+1 and 0.3 m/z thresholds are inclusive. Any floating-point equality allowance must be tiny, centralized and tested rather than rounding precursor positions or changing scientific thresholds.
+5. **Use deterministic, configurable work limits.** Initial engineering settings are 25,000 target-row draws per seed, 100 assignment attempts per seed including the initial attempt, and 200,000 candidate-pair/assignment-edge examinations per attempt. Unlike the earlier prototype edge counter, the proposed matching-work budget includes eligibility construction as well as reassignment traversal. Validate these settings; hitting a limit is an unknown outcome and stops the seed, not a reason to reject a target as infeasible.
+6. **Use a fresh explicit output directory for the new mode.** This keeps both eligibility comparisons separate and preserves existing outputs. It introduces no overwrite-policy change to the existing mode. Preserve established assay/DIA/assignment basenames and columns within each directory, with an additional run-summary file only for the new mode.
+
+## Command line
+
+The existing 2–7 positional arguments remain the existing-mode syntax. Supplying `--window-mode` selects a new named-option route with the same two required input paths. Mixed extra positional arguments are rejected with a clear instruction to use the named options. This avoids silently ignoring the existing `mz-half-window` argument, which does not define stored windows in the new mode.
+
+```sh
+java -jar context.jar bootstrap library.elib acquisition.dia \
+  --window-mode m1 \
+  --max-concurrent-peptides 20 \
+  --seeds 3 \
+  --peptides 101 \
+  --rt-half-window-min 0.5 \
+  --entrapments-per-target 3 \
+  --output-directory results/m1
+```
+
+Run the same command with `--window-mode m1-edge03` and `--output-directory results/m1-edge03` for the second mode. **20 is illustrative**, not a proposed instrument limit. Selecting a mode enables fixed target schedules, concurrency, validity exclusions, both entrapment separation checks and reassignment together.
+
+| New-mode option | Proposed requirement/default |
+|---|---|
+| `--window-mode` | Required: `m1` or `m1-edge03`; this is the opt-in switch |
+| `--max-concurrent-peptides` | Required positive integer; combined fractions only |
+| `--seeds` | Positive integer; default 1; runs seeds 1 through this value |
+| `--peptides` | Positive requested total per seed; default 100 |
+| `--rt-half-window-min` | Positive finite minutes on each side; default 0.5 |
+| `--entrapments-per-target` | Nonnegative integer; default 1; 0 means targets only |
+| `--output-directory` | Required fresh output directory; separate directories for comparisons |
+| `--max-target-draws` | Positive integer; engineering default 25000 |
+| `--max-assignment-attempts` | Positive integer; engineering default 100, including initial attempt |
+| `--max-matching-work` | Positive integer; engineering default 200000 per attempt |
+
+The 0.3 m/z mode threshold and 0.25 min / 0.25 m/z guards are fixed and recorded for this version; do not introduce additional tuning flags in the first implementation. Unknown/duplicate flags, missing values and new-mode-only flags without a mode are errors. Validate before creating assay files.
+
+## Exact scheduling, eligibility and separation
+
+Store time in seconds internally. For an entry with library center `r` seconds and configured half-width `h` minutes, its schedule is `[r - 60h, r + 60h]`. Read the supplied center; do not infer a new apex or introduce RT alignment. Validate raw measured start/stop before constructing any normalizing range. Reject missing, nonfinite, reversed or nonpositive-width peak intervals, and centers outside the valid measured peak. For targets, require the observed peak to lie completely within the fixed schedule; do not repair it by widening or shifting. For entrapments, the same apex-centered interval is a comparison interval and output metadata, not an extraction schedule. Their valid measured peaks may extend outside it; apply the additional measured-peak separation check below instead of a containment exclusion.
+
+For charge `z > 0` and precursor `m`, M+1 is `m + 1.00335/z`. A candidate target needs one actual stored window `[L,U]` containing both values. Mode `m1-edge03` also requires `min(m-L,U-m) >= 0.3`. This is stored-window geometry for both high- and nominal-resolution data; it does not require observing a separate resolved M+1 peak or establish physical transmission through demultiplexed bins.
+
+Across all selected targets, the number of active fixed intervals must not exceed `maxConcurrentPeptides` at any time. Starts are processed before ends at equal timestamps. Fractions and shared mass windows never reduce this peptide count. Continue each seed's existing random stream when trying another target; do not sample uniformly from a deduplicated peptide list or change the random generator.
+
+For a selected target with schedule `[a,b]` and chosen mass range `[L,U]`, define:
+
+- Time guard: `[a-15 seconds, b+15 seconds]`.
+- Mass guard: `[L-0.25 m/z, U+0.25 m/z]`.
+- Reject an entrapment candidate if its precursor lies in the mass guard and **either** its full fixed comparison interval **or** its measured peak overlaps the time guard, for **any** target. Equality is overlap under the closed endpoint convention. A measured peak extending beyond the candidate’s own interval is not an exclusion by itself.
+
+Example: target schedule 29.5–30.5 min and stored window 499–501 m/z produce guards 29.25–30.75 min and 498.75–501.25 m/z. A candidate centered at 30.9 min with ±0.5 min has interval 30.4–31.4 and is rejected when its precursor is in that mass guard. The candidate's artificial m/z half-window is not used in this new mass test. The assigned-target 1000 ppm requirement is a separate check.
+
+Additional examples with the same target guards: an entrapment centered at 31.30 min has fixed interval 30.80–31.80, which clears the 30.75-min time guard, but a measured peak at 30.45–31.40 overlaps it and rejects that candidate when its precursor is in the mass guard. Conversely, a candidate centered at 35.00 min with interval 34.50–35.50 and measured peak 34.20–35.20 clears both time tests and remains eligible despite not fitting its own fixed interval, subject to charge, mass, identity and all-other-target checks.
+
+These tests choose **control peptides**, not scans to remove. For a fixed target set, chosen windows and schedules, changing the entrapment assignments must not change copied scan IDs, timestamps, spectra or intensities. Do not initiate extraction around an entrapment, prune a target scan because of an entrapment, or subtract individual peaks from retained spectra. Whole target-derived spectra retain their original background signal. The chosen geometric guards and measured boundaries are not proof of absence of every possible interfering ion.
+
+M+1/edge tests apply to selected **targets**; do not require an entrapment to pass target-window placement rules. Both roles use target-library entries, never `decoyentries`. Modified-sequence uniqueness uses the existing accurate notation independent of charge; the associated selected charge remains explicit. Recompute entrapment eligibility against the entire current target set after any target replacement. Do not reuse an eligibility cache from a different target set.
+
+## Data flow and concrete code changes
+
+1. **Parse options without changing the existing route.** Extend `src/main/java/org/searlelab/context/io/TargetedBootstrapperCLI.java` with explicit route selection and strict named-option validation. Add a small immutable `BootstrapOptions` carrying mode, required count, fixed guards and work limits. Keep the existing `execute(...)` signature; use an overload/options path for the new mode. Reuse current setup and output writers rather than a second independent bootstrapper implementation.
+2. **Load row-level eligibility metadata.** Add a narrow Context-side metadata helper (for example `BootstrapLibraryMetadata`) around `LibraryFile`'s target-row loading and its public JDBC connection. Retain one metadata record per original row with raw RT start/stop and null validity, accurate modified-sequence identity, charge, m/z and center. Retain raw observed extents for the entrapment overlap test without requiring containment in its fixed interval. Validate count/order/identity against loaded entries using the same row grouping; do not collapse duplicate precursor rows or assume `getSpectrumIndex()` is a unique library-row key. A mixed-table/duplicate-row fixture must establish the mapping before selection work proceeds. Close statements/connections/library temporary copies with the existing resource conventions.
+3. **Read actual windows and scan metadata once.** Add a small package-private `FixedWindowGrid` helper. Reuse `EncyclopeDIAFile.getRanges()` for inventory and `getScanSummaries(...)` for actual double-valued lower/upper edges, fraction and timestamps without loading every spectrum blob. Index windows and sorted MS2 timestamps for fast target admission. `Range` keys are not sufficient for exact window identity because the dependency uses float endpoints and tolerant equality. Verify the older IL2A schema through the pinned reader; any needed fallback is a small read-only Context metadata query, not a dependency upgrade.
+4. **Admit targets into fixed schedules.** Extend `TargetedBootstrapper` new-mode selection using precomputed static exclusion reasons, deterministic best-window choice and a sweep over selected target intervals for combined concurrency. Keep the full requested target count and seed stream. A concurrency rejection can become admissible after target replacement, so do not globally blacklist it merely for failing an earlier target set. Store chosen windows in a small internal target record; adapt to the existing `IsolationWindow` output structure rather than changing unrelated consumers of that class.
+5. **Assign entrapments with bounded reassignment.** Reuse `candidatesInWindow` and existing charge/mass/notation rules; apply both fixed-comparison-interval and measured-peak guards against every target, and build the complete eligible candidate set within ±1000 ppm in stable nearest-m/z order (ties: lower m/z, then original library order). Use a local deterministic augmenting-path matcher, unit-tested independently, without a new graph dependency. Candidate enumeration and reassignment share the matching-work budget. Do not truncate a graph and call the resulting failure demonstrated infeasibility. If a fully searched target set has no complete assignment, replace deterministically identified unfilled targets and continue the same stream; this is greedy target-set search, not proof about all possible target sets.
+6. **Mask using the selected actual windows.** Add a new-mode writer overload/filter to retain original MS2 scans matching the chosen stored mass range and closed RT schedule, with correct fraction identity and source scan deduplication. Keep applicable MS1 copying and filename-only metadata behavior. Do not apply the old centered `mz-half-window` filter in this path, alter recorded window edges, initiate scan copying for entrapments or synthesize sampling points. Entrapment identities/peaks must never enter the writer’s scan-removal logic: no target scan or intensity is deleted to remove entrapment signal. Reuse the existing reader and output serializers.
+7. **Write auditable summaries.** Preserve `_assay.txt` and `_entrapment_assignments.tsv` columns and identities. Add a new-mode summary with selected mode/options, combined peak concurrency, actual window/recorded-scan diagnostics, exclusion counts by role/reason (including fixed-interval versus measured-peak overlaps and their intersection), candidate draws, assignment attempts/work, requested versus assigned totals and explicit status. Build each seed's outputs in staging and publish only a complete seed; keep a failure summary without a partial assay labeled successful. A multi-seed invocation reports failure if any seed fails while retaining completed seeds and their statuses.
+
+### Pinned APIs verified while preparing the proposal
+
+Current artifacts are EncyclopeDIA 6.9.23 (`06534c08…9087d`) and msrawjava-core-nolice 26.7.31 (`612674ca…7fb4`), read from the repository's jars. Java 17 `javap` confirms `LibraryFile.getAllEntries(false, ...)`, `LibraryFile.getConnection()`, `ChromatogramLibraryEntry.getRtRange()`, `EncyclopeDIAFile.getRanges/getScanSummaries/getStripes`, and scan lower/upper edges, timestamps and fraction getters.
+
+Two details justify the narrow metadata adapter: `getAllEntries` can return plain `LibraryEntry` when chromatogram data is absent, and `Range(float,float)` automatically swaps reversed endpoints. Therefore a normalized `getRtRange()` cannot establish whether the **stored** boundaries were reversed or missing. Validate original database columns/nulls first, using the existing public connection; preserve per-row identity/order in a tested adapter. No upstream API, artifact or dependency change is proposed. Existing scratch generator/matcher/window-reader code supplies test cases and reference behavior, not code to copy wholesale into production.
+
+## Matching and selection outcomes
+
+| Outcome | Meaning and action |
+|---|---|
+| `COMPLETE` | Exact requested targets and entrapments, all checks passed; publish the seed's outputs |
+| `NO_COMPLETE_MATCHING_FOR_TARGET_SET` | Complete eligible-graph search proved no full assignment for the current fixed target set; record it and try deterministic target replacements within remaining effort |
+| `SEARCH_LIMIT_REACHED` | Candidate-graph/assignment work limit reached; stop the seed, preserve diagnostics, do not reject/replace targets on this basis |
+| `TARGET_SEARCH_LIMIT_REACHED` | Draw/assignment-attempt limits or greedy target-search exhaustion; stop without claiming library-wide impossibility |
+
+Invalid arguments, unreadable/schema-invalid files and broken invariants are errors with causes, not biological detection labels. Only simple necessary input facts, such as fewer valid distinct sequences than requested, may be described as proven input insufficiency. Otherwise unsuccessful target-set search remains unknown. Do not silently lower targets, entrapments or the concurrency requirement.
+
+## Validation and implementation order
+
+The approved checklist and implementation log are in [TASKS.md](../TASKS.md#ctx-019--bootleak-20).
+
+| Task | Work and meaningful checks |
+|---|---|
+| **015** | Approve this proposed r7 specification/checklist; adopt it into the single canonical plan only at the approval handoff |
+| **016** | Options/CLI route, raw metadata and window API tests, fixed RT schedules, exclusions and combined-peptide cap. Check old-mode equivalence; missing/null/reversed bounds; duplicate rows; exact schedule boundaries; same-window targets; cross-fraction overlaps |
+| **017** | Confirmed guard rule and deterministic bounded reassignment. Check fixed-interval overlap, measured-only overlap and broad-but-separated acceptance examples; touching/outside guard edges; every-target checks; same charge, 1000 ppm endpoints and sequence uniqueness; greedy-fails/reassignment-succeeds graph; complete failure versus budget exhaustion; no target rejection on budget exhaustion |
+| **018** | Both M+1 modes and selected-window masking integration. Check charge-dependent isotope spacing, exactly 0.3 m/z, overlapping/GPF windows and tie rules; actual retained scan identity/times/fractions; immutable inputs; entrapments never initiate scan copying and never prune target-derived scans/intensities; identical target-mask output with different valid entrapment assignments; old/new API routes |
+| **023** | Final README/CLI usage, examples, units/defaults, summaries, backward compatibility, meaningful errors and rerun/output rules |
+| **019** | Focused JUnit 4 tests, fixture integration, paired representative comparison, Java 17 full `-Ppackage verify`, diff check and measured limits |
+| **020–022** | Until Useful review/corrections, unique final Report with complete task/log history, then Ariana's final acceptance; no acceptance or Git action inferred from test success |
+
+Representative comparison: **24 main cases** = four matched dataset/library pairings × two modes × seeds 1–3, at 101 targets, ±0.5 min, three entrapments and combined limit 20. These are explicit test settings. Then **12 stress cases** = cd8 and HeLa 2 m/z × two modes × seeds 1–3, at 500 targets, ±2 min, three entrapments and limit 20, using bounded work. Report noncompletion honestly. Do not rerun or reinterpret the historical 252-case comparison as this new experiment. Within each pairing, use identical seeds/options and original candidate-row order; accepted targets may differ because eligibility differs.
+
+Report eligible precursor and distinct-sequence counts, missing/reversed/inconsistent exclusions, target-only fixed-coverage exclusions, entrapment fixed-interval/observed-peak overlaps and their intersection separately, successful exact assay totals, combined peak demand, entrapment fills, stored scans inside peaks, observed-peak/retained-scan entrapment overlap, runtime, peak memory and every failure reason. Include a baseline mode reproducibility comparison using the existing fixture and nine saved baseline scenarios. Tests of serializing outputs must verify established accurate modified-sequence notation and CTX-020 row matching without adding columns or changing scoring.
+
+### Acceptance criteria
+
+- The old invocation/API route remains behaviorally equivalent to the current working tree, including approved seed and filename changes.
+- Both explicit modes work, require a user-provided positive concurrent-peptide limit and report the chosen settings; no K parameter or model-derived numerical default appears.
+- Every selected target has one fixed schedule containing its valid observed peak and a selected window satisfying the chosen M+1/edge rule with recorded MS2 coverage.
+- Combined-fraction target concurrency never exceeds the supplied count, including equal-time endpoints and targets sharing windows.
+- Entrapments pass both confirmed separation checks against all targets; broad-but-separated peaks remain eligible. No entrapment fixed-containment exclusion is introduced. Identities/charges/mass limits remain valid, totals are exact, and reassignment/budget behavior is reproducible.
+- New-mode masking is determined only by selected targets, chosen windows and fixed schedules. Different eligible entrapment assignments produce the same target-derived scan set and intensities. No scans or peaks are removed to eliminate entrapment signal; input data remain unchanged.
+- Eligibility/test summaries identify excluded populations and uncertain failures. Scored, identified, physically transmitted and adequately sampled are never treated as interchangeable.
+- Required focused/integration/full verification and Until Useful results are recorded with failures/skips named. Ariana's final acceptance remains separate.
+
+## Alternatives and limits
+
+A single default window mode is simpler, but explicit selection makes the two requested modes unambiguous. Making window-aware behavior the default now would change existing assays, so the opt-in route is recommended. General max flow and a dependency upgrade are unnecessary for the current fixed entrapment quota; a local matcher has sufficient scope. Automatic instrument-derived limits and density-preferring target selection remain outside this proposal. The chosen guards and stored-window rules do not validate physical isotope transmission, improved identification, real PRM throughput or FDR calibration.
+
+
+---
+
+# CTX-019 — Bootleak 2.0 canonical plan, revision 6 (amends approved revisions 2 through 5)
+
+- **Current synchronization (2026-11-22):** the Google guide and slide deck now include revisions 4 through 6 and corrected pilot evidence. Older per-revision synchronization notes below describe their historical state. Results and update map: docs/ctx019-r6-review-corrections.md.
+
+- **Revision 6 status: review corrections approved by Ariana on 2026-11-22** ("I think I agree with all of the points that you make. Go ahead and get started on those changes!"). This authorizes the pilot corrections, explicit matching outcomes, combined feasibility comparison, and evidence/document synchronization below. Numerical defaults and Part 2 Java implementation remain at CTX019-015.
+
+- **Revision 5 status: one amendment approved by Ariana on 2026-11-22** (she reviewed the draft text, asked for the IL2A pairing and the entrapment rules to be added, then approved it), listed under "Revision 5 amendment" below. Everything else in revisions 2 to 4 stays in force. The Google guide has not been updated for revisions 4 or 5.
+
+- **Revision 4 status: one amendment approved by Ariana on 2026-11-22** ("Let's add it to the plan… Once its added to the checklist/ plan, go ahead and implement"), listed under "Revision 4 amendment" below. Everything else in revisions 2 and 3 stays in force. The Google guide has not been updated for revision 4.
 
 - **Revision 3 status: three amendments approved by Ariana on 2026-11-21** ("let's add those three ammendments to r3"), listed under "Revision 3 amendments" below; they were proposed after comparing `ctx020` with `bootleak2`. Everything else in revision 2 stays in force.
-- **Revision 2 status: approved by Ariana on 2026-11-14; frozen for implementation/review.** Approved together with guide r1 and the revised checklist. Current execution scope is CTX019-001 through CTX019-003; Part 2 parameters retain their separate decision checkpoint.
+- **Revision 2 status: approved by Ariana on 2026-11-14; frozen for implementation/review.** Approved together with guide r1 and the revised checklist. The initial r2 execution scope was CTX019-001 through CTX019-003; Part 2 parameters retain their separate decision checkpoint.
 - Google implementation record: https://docs.google.com/document/d/1VT-sY1rvrERuoMl1OY4to79TicAT01Rtq8mheJy0B04/edit — approved guide r1, 2026-11-14 (Docs revision ID `AHj4eMSZJhcv9hz96icJcBkelR7Fv2FIiTKssi-YM4ew1Y3pQFjERwnRf-mcQMWuIKj5BxfwRL1qbjksHt1WI_IXZmc3f1rZiSkIwfs-44Q`).
 - Checklist and log: `TASKS.md`, section "CTX-019 — Bootleak 2.0".
 - Branch: `bootleak2`, created 2026-11-13 from `ariana/scoring` at `7d0f5240411e8177db4744bcc6500166f9e5255a` (includes the BOOTLEAK fixes).
@@ -14,6 +169,45 @@ Source: read-only comparison of `origin/ctx020` (`836bbd5`) with `bootleak2` (`e
 1. **Pilot scoring-policy conditions and detections (CTX019-014).** Every pilot yield or "targets with no MS2" count names its scoring policy: the scheduled-window policy or CTX-020's full-gradient policy. Where CTX-020 output exists (merged `ctx020` code), use `<base>_assay.detections.tsv` (DETECTED / NOT_DETECTED / NO_REFERENCE) to count assay rows with no applicable MS2. Yields from the two policies are not pooled or compared as if they were the same measurement.
 2. **Entrapment separation against observed bounds (CTX019-014/015).** Under full-gradient scoring an entrapment is scored on any retained scan at its m/z, so entrapment signal in retained scans matters more. The pilot evaluates the existing RT-separation rule against each entrapment's observed peak bounds (not only library RT plus a half-window) and against retained-scan overlap with the target windows, and reports how many entrapments would change status. This is a measurement, not a pass/fail promise. Ariana decides at CTX019-015 whether and how the rule changes; no rule change is approved by this amendment.
 3. **Notation and duplicate-key tests (CTX019-017).** Tests for the reassignment step show that a reassigned entrapment keeps the bootstrapper's unique accurate modified-sequence notation (for example N-terminal acetylation written after residue 1, as `AminoAcidConstants`/`getAccuratePeptideModSeq` produce it), that no peptide-plus-charge key repeats within an assay, and that `_assay.txt` and `_entrapment_assignments.tsv` columns are unchanged. This preserves CTX-020's row matching.
+
+## Revision 4 amendment (2026-11-22)
+
+Source: a reproducibility rerun of two finished pilot configurations (log entry 2026-11-22 in `TASKS.md`). Assay and assignment files were byte-identical, but each masked `.dia` differed in 5 bytes: unused space on the `metadata` table page held the absolute path of the input `.dia` (`TargetedBootstrapper.writeMaskedFile` calls `maskedFile.setFileName(rawFile.getName(), null, rawFile.getAbsolutePath())`), so runs from differently named folders differ and the files carry the user's local directory.
+
+4. **File-name-only location metadata (CTX019-025).** The masked `.dia` must store only the input file's name, never its directory path: the third argument of that `setFileName` call becomes `rawFile.getName()`. Nothing else changes: selection, assay, assignment and log output, CLI and formats.
+   - **Compatibility:** assay `.txt` and `_entrapment_assignments.tsv` outputs are unchanged. Masked `.dia` table contents are unchanged except for the stored location text, so the earlier promise of byte-identical outputs for seeds without replacements no longer holds for masked `.dia` file bytes. Existing outputs made before this change stay valid and are not regenerated.
+   - **Not in scope:** the live `filelocation` metadata row copied from the input file's own metadata (for example the original acquisition path), and SQLite page-level behavior inside msrawjava.
+   - **Tests:** a JUnit 4 test runs the bootstrapper in a temporary folder whose name is a unique marker and asserts the masked `.dia` bytes contain neither the marker nor the absolute directory path; it must fail on the old code and pass on the new. A real-data check generates the same seeds from two differently named folders and compares the masked `.dia` files byte for byte.
+
+## Revision 5 amendment (2026-11-22): fixed-window target eligibility and concurrency
+
+Source: Ariana's observation that the cd8 pilot treats every target as one concurrent slot and ignores m/z, which behaves like a per-target sliding (centred) isolation window, while the acquisitions use fixed, non-overlapping windows. In cd8, 51 contiguous 2 m/z windows per fraction; median target 0.45 m/z from its window centre; M+1 inside the window for 79% (z = 2) and 87% (z = 3), M+2 for 53% and 71%. The current masked-file rule keeps every window that contains the target, so edge targets are still counted.
+
+5. **Fixed-window eligibility and concurrency (read-only pilot, before CTX019-015; tasks CTX019-026 to 029).**
+   - **Principle (Ariana, 2026-11-22): the acquisition's own empirical windows are the windowing scheme.** The program reads the isolation-window grid from the acquisition (window edges, GPF fractions, revisit time), treats those windows as fixed, and never draws a theoretical window around a target. The assay's targets are drawn only from precursors those empirical windows can actually isolate.
+   - **Existing m/z half-window parameter (proposed handling, to be confirmed at CTX019-015):** today the CLI's `mz-half-window` (default 1.0) is a theoretical window layered on the file's windows: a scan is kept only if its window centre is within that distance of the target, and the entrapment RT-separation range (default 11 m/z) is built from it. In the new mode the file's windows decide, and the parameter stays only so existing invocations and outputs keep working; whether it also stays in force alongside the new mode is decided at CTX019-015. The new behavior is intended to sit alongside the current behavior, not replace it; whether it becomes the default is also decided at CTX019-015.
+   - A library precursor is **usable as a target** only if it sits in one fixed window with M+1 (and, as a separate rung, M+2) inside that window and an acceptable distance from the window edge. Edge-distance thresholds are reported as a sweep, not chosen. The transmission criterion is a graded heuristic, not an exact test (isolation edges are not perfectly sharp, and low-resolution data cannot confirm M+1 directly), so results are reported as full, partial or no isotope transmission rather than a hard cut-off. Entries whose library RT lies outside their observed bounds stay excluded from both roles (earlier decision).
+   - **Entrapment peptides can never be targets,** and **an entrapment peptide cannot be shared among targets:** each entrapment is assigned to at most one target in an assay, so the target and entrapment roles stay disjoint and no entrapment serves two targets. This is the current bootstrapper rule (a candidate must not be a target or an entrapment already used in that seed) and it stays in force in any window-aware selection and in any later reassignment step. Targets are chosen from the usable pool; entrapments are chosen from library precursors that are not targets and not already used.
+   - Several targets may share a window. Concurrency is reported three ways: concurrent targets, concurrent distinct windows (scans per cycle) and maximum targets per window. A "one target per window at a time" rule is not adopted (Ariana's choice).
+   - First data: HeLa, the two matched HeLa comparison points (`astral_2mz_hela.dia` with `astral_2mz_hela.dia.elib`, and `astral_hela_1mz_gpf.dia` with `astral_1mz_hela.elib`) (Ariana, 2026-11-22: the two cross pairings are dropped), plus a third pairing, the ion-trap (Stellar LIT) acquisition `IL2A_GPFDIA_0combined.dia` (about 3.27 GB, in Downloads) with `IL2_and_IL15_Combo.elib` (59,658 entries, 33,720 at z = 2 and 25,938 at z = 3; 872 with library RT outside observed bounds; older schema without a decoyentries table). The IL2A file has 6 GPF fractions of 49 contiguous 2.001 m/z windows (294 windows, 400.43–998.70 m/z, about 75 min, MS2 gap about 29 ms, per-window revisit 1.6–3.0 s, older schema 0.6.0 without a fractions table) and a 2 m/z uncovered strip at each of the 5 fraction boundaries (498.48–500.48, 598.52–600.52, 698.57–700.57, 798.61–800.61, 898.66–900.66); a precursor in a strip has no window and is not usable (the library has none there). Only the measured 1 m/z and 2 m/z schemes are compared; no hypothetical window sizes for now. Astral libraries stay as supplied (earlier decision). Feature files are not needed for this stage.
+   - The cd8 numbers remain the "per-target sliding" baseline and are not discarded. Every number names its scoring policy; random draws are Python draws, not the production random generator.
+   - This subsumes Part 2's free "centering / isotope-margin" item: the window grid defines a usable target. Part 2 parameters and any product-code change remain pending Ariana's decision at CTX019-015.
+   - Read-only: no input file, bootstrapper code or output changes.
+
+
+## Revision 6 amendment (2026-11-22): pilot correctness and interpretable feasibility
+
+Source: Codex review of the guide, slides, local plan, scripts and library data, followed by Ariana's explicit agreement and instruction to implement the review changes. This amendment is adopted at the handoff before the correction loop; prior revisions and historical logs remain intact.
+
+6. **Correct the evidence before choosing Part 2 defaults (CTX019-030 to 032).**
+   - Use the production accurate modified-sequence identity for uniqueness, independent of charge. Random library-row draws reject sequences already selected rather than counting different charges as distinct targets. Preserve precursor-row pool counts, and also report distinct sequence counts.
+   - Correct the scratch LCG to the pinned Java signed-overflow and signed-remainder behavior. Validate boundary states and baseline target/entrapment selections against Java; bounded random sampling is not evidence of statistical seed independence.
+   - Report concurrent targets, pooled distinct windows and per-fraction distinct windows separately. Pooled counts describe a hypothetical single combined fixed-window assay; per-fraction counts describe separate GPF injections. Precursor-centered PRM uses target scan events, whereas deliberately shared fixed windows use distinct scan events. No unit/default is selected by this amendment.
+   - Separate projected PRM K (measured DIA gaps and assumed overhead) from available recorded scans. Count actual scans inside each precursor's observed bounds, including fractions and window identity. Masking cannot create additional recorded sampling points.
+   - M+1/M+2 are effective-window coverage diagnostics, not measured transmission or identification. Demultiplexed sub-windows must not be interpreted as the original physical quadrupole aperture. Retain M+1 as a candidate setting; no hard default is approved without signal/scoring evidence.
+   - Bounded matching reports COMPLETE, NO_COMPLETE_MATCHING_FOR_TARGET_SET, or SEARCH_LIMIT_REACHED, with work/budget and unmatched counts. Only a completed exhaustive eligible-graph search can support the second outcome. Budget exhaustion stops the scenario without silently rejecting/replacing targets. Failed greedy target selection and replacement/round limits are search failures, not proof that no library-wide assay exists.
+   - Complete a reproducible production-generator selection comparison with RT-bound exclusion, capacity, M+1 diagnostics and nearest-first versus reassignment. Preserve requested target/trap totals; validate uniqueness, all eligibility conditions, RT coverage and final assignment counts. Numerical settings are sensitivity cases, not production defaults. Include retained-scan/entrapment overlap checks; no claim of improved scores or calibrated FDR follows from geometry.
+   - Synchronize current status and conclusions across TASKS.md, pilot READMEs/evidence report, Google guide and slides while preserving historical work. CTX019-014 and 028 retain their historical completion entries; this corrective work is tracked explicitly rather than treated as already validated.
 
 ## Intent
 
@@ -100,6 +294,8 @@ Source: read-only comparison of `origin/ctx020` (`836bbd5`) with `bootleak2` (`e
 - [ ] README updated; affected older outputs explained.
 - [ ] Pilot results presented; Ariana's decisions on centering, RT-bound use, capacity and matching limits recorded, with a revised approval checkpoint if material parameters differ from this plan.
 - [ ] The pilot reports a justified capacity range, target concurrency, target yield and complete-entrapment assignment rate on the supplied data, with timing and failure cases; Ariana approves final parameters before implementation of Part 2.
+- [ ] Revision 4: the masked `.dia` stores only the input file's name, not its directory path; the new test fails on old code and passes on new; the same seeds generated from two differently named folders give byte-identical masked `.dia` files; assay and assignment outputs are unchanged.
+- [ ] Revision 5: the fixed-window pilot reports the usable-target pool and concurrency in targets and distinct windows for the two matched HeLa comparison points and the IL2A ion-trap pairing, with the sensitivity sweep and the cd8 baseline, and states that entrapment peptides are never targets and are not shared among targets; Ariana decides the usability rule at CTX019-015.
 - [ ] Pilot results name the scoring policy behind every yield; the entrapment-separation comparison against observed bounds and retained-scan overlap is reported (Revision 3, amendments 1 and 2).
 - [ ] Entries whose library RT falls outside observed peak bounds are excluded from both reference and entrapment selection; the excluded count and any consequent infeasibility are reported clearly.
 - [ ] For any approved Part 2 implementation, no cycle exceeds the approved target cap; every scheduled target RT interval covers its accepted observed lower and upper peak bounds; every target has the requested number of distinct, eligible entrapments, including a case that needs reassignment; seeded runs are reproducible and impossible `numberOfPeptides` or trap requests fail clearly, without silently reducing them.

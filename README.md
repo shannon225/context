@@ -485,6 +485,67 @@ not overlap, with one extra RT half-window of buffer, the window of any target w
 outputs made with versions from 2026-09-05 until this rule was restored chose entrapments without the m/z
 window; regenerate them.
 
+### Opt-in window-aware assays
+
+```sh
+java -jar context.jar bootstrap library.elib acquisition.dia \
+  --window-mode m1 --max-concurrent-peptides 20 --output-directory results/m1 \
+  --seeds 3 --peptides 101 --rt-half-window-min 0.5 --entrapments-per-target 3
+```
+
+Use `m1-edge03` with a fresh directory for the second mode. Both modes require the precursor and
+its calculated M+1 isotope in one recorded MS2 window with scans within the target's schedule.
+`m1-edge03` also requires 0.3 m/z or more between the precursor and the nearer window edge.
+When several recorded windows qualify, the most centered precursor wins, then the lower edges.
+Matching scans from all fractions are eligible for copying. Schedules use the library RT apex
+and a fixed half-width of 0.5 min by default. A target's measured peak must fit inside its schedule.
+The required concurrency cap counts simultaneous target peptides across all fractions, including
+touching schedule endpoints and peptides in the same isolation window. The example cap is a test setting.
+
+Both roles exclude entries with missing or invalid peak bounds or a library RT outside those bounds.
+Entrapments come from target-library entries, share the assigned target's charge, and fall within
+±1000 ppm inclusive. Modified sequences are unique across the assay. An entrapment is excluded if
+its precursor lies inside any selected target's stored mass window expanded by 0.25 m/z per side
+and its fixed interval or measured peak overlaps that target's schedule expanded by 0.25 min per side.
+The chosen targets, recorded windows and schedules alone determine which scans are copied.
+
+Use named options exclusively after the two input paths. Run `bootstrap --help` for defaults and
+the three work limits. An entrapment count of zero generates a target-only assay. The output
+directory must be fresh. Complete seeds publish the same three assay files and a
+`_run_summary.tsv` with options, exclusions, selection effort, concurrency and retained scan counts.
+A seed with incomplete selection publishes a summary with its status. The command exits with a
+failure if any seed fails and keeps completed seeds. Search limits mean the allotted work ran out.
+`NO_COMPLETE_MATCHING_FOR_TARGET_SET` in the assignment status means that the complete matching
+search found no full assignment for that particular target set.
+
+
+### Bootstrap capacity probe
+
+```sh
+java -jar context.jar bootstrap-capacity library.elib acquisition.dia m1 20 capacity-m1.tsv \
+  500 2 3 1000,5000,25000,100000,250000,1000000
+```
+
+`BootstrapCapacityProbe` reads one acquisition and library and traces the same target-row draws,
+window eligibility and greedy admission rule used before the first entrapment assignment.
+Use `m1-edge03` and a separate TSV to compare the stricter edge rule. The positional settings
+after the mode are the combined-fraction cap, a new output TSV, requested targets, RT half-width
+in minutes, seed count and increasing draw checkpoints. The last four have the defaults shown
+above. The cap is a required test setting.
+
+The TSV records cumulative unique rows and eligible modified sequences visited, admitted targets,
+peak concurrency and draws rejected by the cap. It records the first draw that reached the cap,
+and the first draw at which all
+eligible rows or sequences were visited and the first draw that reached the requested target count.
+An empty first-draw field means the event had yet to occur at that checkpoint. Draws sample rows
+with replacement. Visiting all eligible sequences can precede visiting all their rows, since a
+sequence can have distinct schedules across rows. After reaching the target count, the probe
+keeps measuring library coverage with the accepted schedule fixed.
+
+A flat admitted-target count can occur while library coverage continues to grow. The result
+describes this seed's greedy schedule and settings. The probe writes a TSV, with no assay files
+or entrapment assignment.
+
 ## All commands
 
 ```text
@@ -501,6 +562,7 @@ java -jar context.jar <command> -h
 | `scribe-features` | run ScribeTwo feature scoring for one acquisition or a seeded folder |
 | `scribe-context` | run ScribeTwo feature scoring plus final Context LDA training |
 | `bootstrap` | build a simulated targeted assay from a library |
+| `bootstrap-capacity` | trace target scheduling and library coverage across draws |
 
 Cache naming migration: new raw runs use `.context.sha256`, `.context.inprogress`,
 and `.context.lock`. Raw runs no longer write a per-run `run_context_<identity>.elib`; the
