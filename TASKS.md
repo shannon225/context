@@ -1,5 +1,9 @@
 # Context implementation tasks
 
+## Active feature checklists
+
+- [CTX-021b — Opt-in fixed-window targeted bootstrap assays](docs/tasks/CTX-021.md) — Pending approval.
+
 ## CTX-016 — EncyclopediaTwo matched decoys and competition (archived; closed 2026-11-01)
 
 - Moved verbatim to [`docs/TASKS-archive.md`](docs/TASKS-archive.md) on 2026-11-01 at Ariana's request, together with the `CLI-FOLLOWUP-001`/`002` and `CLASS-GUIDE-001` follow-ups recorded in the same block.
