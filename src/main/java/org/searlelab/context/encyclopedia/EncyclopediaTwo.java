@@ -79,6 +79,7 @@ import edu.washington.gs.maccoss.encyclopedia.utils.FileLogRecorder;
 import edu.washington.gs.maccoss.encyclopedia.utils.Logger;
 import edu.washington.gs.maccoss.encyclopedia.utils.Pair;
 import edu.washington.gs.maccoss.encyclopedia.utils.VersioningDetector;
+import edu.washington.gs.maccoss.encyclopedia.utils.massspec.PeptideUtils;
 import edu.washington.gs.maccoss.encyclopedia.utils.math.General;
 import edu.washington.gs.maccoss.encyclopedia.utils.math.RandomGenerator;
 import edu.washington.gs.maccoss.encyclopedia.utils.threading.EmptyProgressIndicator;
@@ -93,6 +94,7 @@ public class EncyclopediaTwo {
 	public static final String BACKGROUND_FASTA_TAG = "-f";
 	public static final String QUIET_MODE_ARG = "-quiet";
 	public static final boolean useSqrt = false;
+	public static final int MINIMUM_STRIPE_SCANS = 10;
 
 	public static void main(String[] args) {
 		HashMap<String, String> arguments = CommandLineParser.parseArguments(args);
@@ -374,13 +376,38 @@ public class EncyclopediaTwo {
 
 	public record SearchSelection(LibraryEntry target, java.util.List<LibraryEntry> candidates,
 			EncyclopediaTwoDecoyStrategy.Mode mode) {
-		public boolean targetOnly() { return candidates.size() == 1; }
+		public boolean targetOnly() { return candidates.size() == 1 || !candidates.get(1).isDecoy(); }
+	}
+
+	public static PSMConsumer generatePairedFeatureFile(ProgressIndicator progress, LibraryInterface library,
+			EncyclopediaTwoJobData job, StripeFileInterface stripefile, SearchPairSidecar pairs)
+			throws IOException, SQLException, DataFormatException, InterruptedException {
+		return generateFeatureFile(progress, library, job, stripefile, Optional.empty(), OptionalInt.empty(),
+				ignored -> {}, MINIMUM_STRIPE_SCANS, pairs);
 	}
 
 	public static PSMConsumer generateFeatureFile(ProgressIndicator progress, LibraryInterface library, EncyclopediaTwoJobData job,
 			StripeFileInterface stripefile, Optional<Pair<MProphetResult, TargeteDecoyPSMFilter>> prelimAnalysis,
 			OptionalInt shuffledSeed, Consumer<SearchSelection> selectionConsumer)
 			throws IOException, SQLException, DataFormatException, InterruptedException {
+
+		return generateFeatureFile(progress, library, job, stripefile, prelimAnalysis, shuffledSeed, selectionConsumer,
+				MINIMUM_STRIPE_SCANS);
+	}
+
+	// Package-private threshold control for the paired validation fixtures.
+	static PSMConsumer generateFeatureFile(ProgressIndicator progress, LibraryInterface library, EncyclopediaTwoJobData job,
+			StripeFileInterface stripefile, Optional<Pair<MProphetResult, TargeteDecoyPSMFilter>> prelimAnalysis,
+			OptionalInt shuffledSeed, Consumer<SearchSelection> selectionConsumer, int minimumStripeScans)
+			throws IOException, SQLException, DataFormatException, InterruptedException {
+		return generateFeatureFile(progress, library, job, stripefile, prelimAnalysis, shuffledSeed, selectionConsumer,
+				minimumStripeScans, null);
+	}
+
+	static PSMConsumer generateFeatureFile(ProgressIndicator progress, LibraryInterface library, EncyclopediaTwoJobData job,
+			StripeFileInterface stripefile, Optional<Pair<MProphetResult, TargeteDecoyPSMFilter>> prelimAnalysis,
+			OptionalInt shuffledSeed, Consumer<SearchSelection> selectionConsumer, int minimumStripeScans,
+			SearchPairSidecar pairs) throws IOException, SQLException, DataFormatException, InterruptedException {
 
 		LibraryScoringFactory taskFactory=job.getTaskFactory();
 		SearchParameters parameters=taskFactory.getParameters();
@@ -422,6 +449,7 @@ public class EncyclopediaTwo {
 		PSMConsumer saveResultsConsumer=new PSMConsumer(new LinkedBlockingQueue<AbstractScoringResult>(), parameters.getAAConstants());
 
 		BlockingQueue<AbstractScoringResult> resultsQueue=new LinkedBlockingQueue<AbstractScoringResult>();
+		ScoredFeatureWinners winners = new ScoredFeatureWinners(stripefile, parameters.getAAConstants());
 		TeeResultsConsumer teeConsumer=new TeeResultsConsumer(resultsQueue, writeResultsConsumer, saveResultsConsumer);
 		Thread consumer1Thread=new Thread(teeConsumer);
 		Thread consumer2Thread=new Thread(writeResultsConsumer);
@@ -436,18 +464,8 @@ public class EncyclopediaTwo {
 			int rangesFinished = 0;
 			float numberOfTasks = 2.0f + ranges.size();
 
-			ArrayList<LibraryEntry> nextEntries=library.getEntries(ranges.get(0), useSqrt, parameters.getAAConstants());
-			ArrayList<FragmentScan> nextStripes=stripefile.getStripes(ranges.get(0).getMiddle(), -Float.MAX_VALUE, Float.MAX_VALUE, useSqrt);
-
-			for (int rangeIndex = 0; rangeIndex < ranges.size(); rangeIndex++) {
-				Range range=ranges.get(rangeIndex);
-			ArrayList<LibraryEntry> entries=nextEntries;
-			ArrayList<FragmentScan> stripes=nextStripes;
-			HashMap<MatchedDecoyKey, LibraryEntry> mappedDecoys=new HashMap<>();
-			if (decoyStrategy.usesPredictedDecoys()) {
-				mappedDecoys=((MatchedDecoyLibrary)library).getMappedDecoyEntries(range, useSqrt, parameters.getAAConstants());
-			}
-
+			// Fetch by the current range so skipping one stripe cannot carry its data into the next iteration.
+			for (Range range : ranges) {
 				String baseMessage = "Working on " + range + " m/z";
 				float baseIncrement = 1.0f / numberOfTasks;
 				float baseProgress = (1.0f + rangesFinished) / numberOfTasks;
@@ -463,15 +481,23 @@ public class EncyclopediaTwo {
 					// values occur it's unclear how to interpret them.
 					continue;
 				}
+				ArrayList<FragmentScan> stripes = stripefile.getStripes(
+						range.getMiddle(), -Float.MAX_VALUE, Float.MAX_VALUE, useSqrt);
 				Logger.logLine("Processing " + range + " m/z, (" + dutyCycle + " second duty cycle), "+stripes.size()+" MS/MS");
 
 				Collections.sort(stripes);
 
-				if (stripes.size() < 10) {
+				if (stripes.size() < minimumStripeScans) {
 					// A stripe with very few scans indicates that either
 					// the file is bad, or this is DDA data. Similar to
 					// above, we simply skip this stripe.
 					continue;
+				}
+				ArrayList<LibraryEntry> entries = library.getEntries(range, useSqrt, parameters.getAAConstants());
+				HashMap<MatchedDecoyKey, LibraryEntry> mappedDecoys = new HashMap<>();
+				if (decoyStrategy.usesPredictedDecoys()) {
+					mappedDecoys = ((MatchedDecoyLibrary) library).getMappedDecoyEntries(
+							range, useSqrt, parameters.getAAConstants());
 				}
 				float[] rts=new float[stripes.size()];
 				for (int i = 0; i < rts.length; i++) {
@@ -491,11 +517,7 @@ public class EncyclopediaTwo {
 						ArrayList<LibraryEntry> tasks = getTargetAndPrimaryDecoy(entry, decoyStrategy, mappedDecoys, parameters);
 
 						if (shuffledSeed.isPresent()) {
-							int seed = shuffledSeed.getAsInt();
-							LibraryEntry shuffle = entry.getShuffle(parameters, seed, false);
-
-							tasks.add(shuffle);
-							tasks.add(shuffle.getDecoy(parameters)); 
+							addShuffledPair(tasks, entry, parameters, shuffledSeed.getAsInt());
 						} else if (!decoyStrategy.usesPredictedDecoys()) {
 							float extraDecoys = parameters.getNumberOfExtraDecoyLibrariesSearched();
 							while (extraDecoys > 0.0f) {
@@ -507,26 +529,26 @@ public class EncyclopediaTwo {
 									}
 								}
 								extraDecoys = extraDecoys - 1.0f;
-								LibraryEntry shuffle = entry.getShuffle(parameters, Float.hashCode(extraDecoys), false);
-
-								tasks.add(shuffle);
-								tasks.add(shuffle.getDecoy(parameters));
+								addShuffledPair(tasks, entry, parameters, Float.hashCode(extraDecoys));
 
 						}
 					}
-					selectionConsumer.accept(new SearchSelection(entry, java.util.List.copyOf(tasks), decoyStrategy.getMode()));
+					SearchSelection selection = new SearchSelection(entry, java.util.List.copyOf(tasks), decoyStrategy.getMode());
+					selectionConsumer.accept(selection);
 					ArrayList<FragmentScan> localStripes;
 					if (prelimAnalysis.isPresent()) {
 						localStripes = getScanSubsetFromStripes(entry, prelimAnalysis.get().getY(), stripes, rts);
 					} else {
 						localStripes = stripes;
 					}
-					scoringTasks.add(executor.submit(taskFactory.getScoringTask(scorer, tasks, localStripes, range, dutyCycle, precursors, resultsQueue)));
-				}
-
-				if (rangeIndex+1<ranges.size()) {
-					nextEntries=library.getEntries(ranges.get(rangeIndex+1), useSqrt, parameters.getAAConstants());
-					nextStripes=stripefile.getStripes(ranges.get(rangeIndex+1).getMiddle(), -Float.MAX_VALUE, Float.MAX_VALUE, useSqrt);
+					// Keep the worker's result with its candidate relations until run-wide duplicate resolution.
+					BlockingQueue<AbstractScoringResult> taskResults = new LinkedBlockingQueue<>();
+					var task = taskFactory.getScoringTask(scorer, tasks, localStripes, range, dutyCycle, precursors, taskResults);
+					scoringTasks.add(executor.submit(() -> {
+						task.call();
+						for (AbstractScoringResult result : taskResults) winners.accept(result, selection);
+						return null;
+					}));
 				}
 
 				executor.shutdown();
@@ -541,7 +563,7 @@ public class EncyclopediaTwo {
 					try {
 						task.get();
 					} catch (ExecutionException e) {
-						throw new IOException("Scoring worker failed for " + range, e.getCause());
+						throw new IOException("Scoring worker failed for " + range + ": " + e.getCause().getMessage(), e.getCause());
 					}
 				}
 			} finally {
@@ -553,6 +575,7 @@ public class EncyclopediaTwo {
 		}
 
 		progress.update("Organizing results", (1.0f+rangesFinished)/numberOfTasks);
+		winners.emit(resultsQueue, pairs);
 	}finally
 
 	{
@@ -576,13 +599,51 @@ static ArrayList<LibraryEntry> getTargetAndPrimaryDecoy(LibraryEntry target, Enc
 		HashMap<MatchedDecoyKey, LibraryEntry> mappedDecoys, SearchParameters parameters) {
 	ArrayList<LibraryEntry> candidates=new ArrayList<>();
 	candidates.add(target);
-	if (strategy.usesPredictedDecoys()) {
-		LibraryEntry decoy=mappedDecoys.get(new MatchedDecoyKey(target));
-		if (decoy!=null) candidates.add(decoy);
-	} else {
-		candidates.add(target.getDecoy(parameters));
-	}
+	LibraryEntry decoy = strategy.usesPredictedDecoys()
+			? mappedDecoys.get(new MatchedDecoyKey(target)) : generateDistinctDecoy(target, parameters);
+	// This intake check also covers prebuilt decoys, which bypass generation.
+	if (validSearchDecoy(target, decoy, parameters)) candidates.add(decoy);
+	else Logger.logLine("Unpaired search target: " + target.getPeptideModSeq() + "/" + target.getPrecursorCharge());
 	return candidates;
+}
+
+private static void addShuffledPair(ArrayList<LibraryEntry> candidates, LibraryEntry target,
+		SearchParameters parameters, int seed) {
+	if (target.getPeptideSeq().length() < 4) return;
+	LibraryEntry shuffle = target.getShuffle(parameters, seed, false);
+	String sequence = canonicalSequence(shuffle, parameters);
+	// A shuffle can leave the sequence unchanged or reproduce a previous auxiliary target.
+	for (LibraryEntry candidate : candidates) {
+		if (!candidate.isDecoy() && sequence.equals(canonicalSequence(candidate, parameters))) return;
+	}
+	LibraryEntry decoy = generateDistinctDecoy(shuffle, parameters);
+	if (validSearchDecoy(shuffle, decoy, parameters)) {
+		candidates.add(shuffle);
+		candidates.add(decoy);
+	} else {
+		Logger.logLine("Unpaired shuffled search target: " + shuffle.getPeptideModSeq() + "/" + shuffle.getPrecursorCharge());
+	}
+}
+
+static LibraryEntry generateDistinctDecoy(LibraryEntry target, SearchParameters parameters) {
+	LibraryEntry decoy = target.getDecoy(parameters);
+	if (validSearchDecoy(target, decoy, parameters)) return decoy;
+	if (target.getPeptideSeq().length() < 4) return null;
+	int seed = canonicalSequence(target, parameters).hashCode();
+	for (int attempt = 0; attempt < 8; attempt++) {
+		decoy = target.getShuffle(parameters, seed + attempt, true);
+		if (validSearchDecoy(target, decoy, parameters)) return decoy;
+	}
+	return null;
+}
+
+private static boolean validSearchDecoy(LibraryEntry target, LibraryEntry decoy, SearchParameters parameters) {
+	return decoy != null && decoy.isDecoy() && decoy.getPrecursorCharge() == target.getPrecursorCharge()
+			&& !canonicalSequence(target, parameters).equals(canonicalSequence(decoy, parameters));
+}
+
+private static String canonicalSequence(LibraryEntry entry, SearchParameters parameters) {
+	return PeptideUtils.getCorrectedMasses(entry.getPeptideModSeq(), parameters.getAAConstants());
 }
 
 static ArrayList<FragmentScan> getScanSubsetFromStripes(LibraryEntry entry, TargeteDecoyPSMFilter filter, ArrayList<FragmentScan> allScansInStripe, float[] rts) {

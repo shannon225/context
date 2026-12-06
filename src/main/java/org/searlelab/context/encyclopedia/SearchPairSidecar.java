@@ -23,39 +23,63 @@ public final class SearchPairSidecar {
 			+ "\trelationType\tmode\tmethod\teligibility\tcompetitionOutcome\tsourceLibrary\trun\tengineVersion";
 
 	private record CandidateKey(String sequence, byte charge, boolean decoy) {}
-	private record Relation(String targetKey, String decoyKey, String relationType,
+	record Relation(String targetKey, String decoyKey, String relationType,
 			EncyclopediaTwoDecoyStrategy.Mode mode, String method, String eligibility) {}
 
 	private final HashMap<CandidateKey, Relation> relations = new HashMap<>();
+	private final HashMap<String, Relation> winnerRelations = new HashMap<>();
 	private EncyclopediaTwoDecoyStrategy.Mode mode;
 
 	public void record(EncyclopediaTwo.SearchSelection selection) {
-		if (mode != null && mode != selection.mode()) throw new IllegalStateException("Mixed search decoy modes");
-		mode = selection.mode();
+		recordMode(selection.mode());
+		relationsFor(selection).forEach((candidate, relation) -> add(relations, candidate, relation));
+	}
+
+	void recordWinner(String id, Relation relation) {
+		recordMode(relation.mode());
+		winnerRelations.put(id, relation);
+	}
+
+	private void recordMode(EncyclopediaTwoDecoyStrategy.Mode mode) {
+		if (this.mode != null && this.mode != mode) throw new IllegalStateException("Mixed search decoy modes");
+		this.mode = mode;
+	}
+
+	static Relation relationFor(EncyclopediaTwo.SearchSelection selection, LibraryEntry winner) {
+		// Scoring can trim an entry's fragment list, so look up the candidate by its peptide identity.
+		Relation relation = relationsFor(selection).get(candidateKey(winner));
+		if (relation == null) throw new IllegalStateException("Scored candidate missing from search selection: " + key(winner));
+		return relation;
+	}
+
+	private static Map<CandidateKey, Relation> relationsFor(EncyclopediaTwo.SearchSelection selection) {
+		Map<CandidateKey, Relation> selected = new HashMap<>();
 		List<LibraryEntry> candidates = selection.candidates();
 		if (candidates.isEmpty() || candidates.get(0) != selection.target()) {
 			throw new IllegalArgumentException("Search selection must start with its target");
 		}
 		LibraryEntry target = selection.target();
 		String targetKey = key(target);
-		String decoyKey = candidates.size() > 1 ? key(candidates.get(1)) : "";
+		int firstExtra = selection.targetOnly() ? 1 : 2;
+		String decoyKey = selection.targetOnly() ? "" : key(candidates.get(1));
 		String method = selection.mode() == EncyclopediaTwoDecoyStrategy.Mode.PREDICTED ? "JChronologer" : "shuffle";
 		String relationType = selection.targetOnly() ? "SEARCH_TARGET_ONLY" : "SEARCH_TARGET_DECOY";
 		String eligibility = selection.targetOnly() ? "TARGET_ONLY" : "PAIRED";
 		Relation primary = new Relation(targetKey, decoyKey, relationType, selection.mode(), method, eligibility);
-		add(target, primary);
-		if (candidates.size() > 1) add(candidates.get(1), primary);
-		for (int i = 2; i + 1 < candidates.size(); i += 2) {
+		add(selected, candidateKey(target), primary);
+		if (!selection.targetOnly()) add(selected, candidateKey(candidates.get(1)), primary);
+		for (int i = firstExtra; i + 1 < candidates.size(); i += 2) {
 			LibraryEntry extraTarget = candidates.get(i);
 			LibraryEntry extraDecoy = candidates.get(i + 1);
 			Relation extra = new Relation(key(extraTarget), key(extraDecoy), "SEARCH_EXTRA_SHUFFLE",
 					selection.mode(), "shuffle", "PAIRED");
-			add(extraTarget, extra);
-			add(extraDecoy, extra);
+			add(selected, candidateKey(extraTarget), extra);
+			add(selected, candidateKey(extraDecoy), extra);
 		}
-		if (candidates.size() > 2 && candidates.size() % 2 != 0) {
+		if ((candidates.size() - firstExtra) % 2 != 0) {
 			throw new IllegalArgumentException("Unpaired extra search candidate");
 		}
+		return selected;
 	}
 
 	public EncyclopediaTwoDecoyStrategy.Mode mode() {
@@ -105,7 +129,8 @@ public final class SearchPairSidecar {
 				if (decoy != (label == -1) || !sequence.equals(unflank(cells[sequenceIndex]))) {
 					throw new IOException("Feature id, sequence, and Label disagree at row " + rowNumber + ": " + id);
 				}
-				Relation relation = relations.get(new CandidateKey(sequence, charge, decoy));
+				Relation relation = winnerRelations.isEmpty() ? relations.get(new CandidateKey(sequence, charge, decoy))
+						: winnerRelations.get(id);
 				if (relation == null) throw new IOException("No search-pair relation for feature id: " + id);
 				writer.write(id + "\t" + label + "\t" + sequence + "\t" + charge + "\t" + relation.targetKey()
 						+ "\t" + relation.decoyKey() + "\t" + relation.relationType() + "\t" + relation.mode()
@@ -269,11 +294,15 @@ public final class SearchPairSidecar {
 		}
 	}
 
-	private void add(LibraryEntry entry, Relation relation) {
-		CandidateKey candidate = new CandidateKey(entry.getPeptideModSeq(), entry.getPrecursorCharge(), entry.isDecoy());
+	private static CandidateKey candidateKey(LibraryEntry entry) {
+		return new CandidateKey(entry.getPeptideModSeq(), entry.getPrecursorCharge(), entry.isDecoy());
+	}
+
+	private static void add(Map<CandidateKey, Relation> relations, CandidateKey candidate, Relation relation) {
 		Relation existing = relations.putIfAbsent(candidate, relation);
 		if (existing != null && !existing.equals(relation)) {
-			throw new IllegalStateException("Ambiguous search-pair relation for " + key(entry));
+			throw new IllegalStateException("Conflicting search-pair relations for " + candidate + ": "
+					+ existing + " versus " + relation);
 		}
 	}
 
