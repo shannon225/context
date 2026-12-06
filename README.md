@@ -283,6 +283,12 @@ decoy mode, and writes only the best scored peak group per search candidate set 
 TSV. A target with no predicted spectrum is excluded; a target with no predicted decoy is
 reported as target-only and can be searched alone when predicted mode is selected. The
 prediction report records both cases and the selected search mode appears in the pair sidecar.
+Search decoys must have a different canonical modified sequence from their target. A generated
+self-matching reversal triggers a deterministic shuffle. A target with no valid decoy is
+reported as unpaired. When source entries produce a feature for the same modified peptide,
+charge, observed scan, and search role, Context keeps the higher-ranked match and writes its
+pair metadata. Exact ties use stable source information. Conflicting pair assignments fail
+the feature run and identify both relations in the error.
 
 ```bash
 java -jar context.jar features-folder \
@@ -431,6 +437,36 @@ not overlap, with one extra RT half-window of buffer, the window of any target w
 (11 m/z by default). A target that cannot get enough entrapments by 1000 ppm is replaced. Bootstrap
 outputs made with versions from 2026-09-05 until this rule was restored chose entrapments without the m/z
 window; regenerate them.
+
+### Opt-in fixed-window bootstrap
+
+```sh
+java -jar context.jar bootstrap library.elib acquisition.dia \
+  --window-mode fixed --seeds 3 --peptides 101 --rt-half-window-min 0.5 \
+  --entrapments-per-target 3 --output-directory results/fixed
+```
+
+Use named options after the two input paths. The output directory must be new.
+Defaults are one seed, 100 targets, a 0.5-minute RT half-window, and one entrapment per target.
+The recorded acquisition window supplies the m/z bounds. Targets need at least one MS2 scan from
+that window during their schedule. If several windows qualify, the precursor’s distance from the
+nearer edge breaks the tie, followed by the lower and upper window bounds.
+
+Entrapments have the assigned target’s charge and precursor m/z inside its full stored window.
+Both the entrapment’s scheduled interval and measured peak must clear the buffer at each relevant
+target. The matcher tries nearer candidates first and can move a shared assignment to fill both quotas.
+`--rt-buffer 30` adds **30 seconds on each side**. When omitted, the buffer uses the library’s
+`-expectedPeakWidth` in seconds per side. The fallback is 2.5% of the acquisition gradient duration
+per side, using the recorded MS2 RT span across fractions when only that span is available.
+
+`--max-concurrent-peptides` is optional and limits simultaneously scheduled target peptides across
+all fractions. Targets sharing a window count separately. Entrapments use zero slots and never
+initiate scan copying. The output directory holds the assay, assignment table, masked DIA, and
+`_run_summary.tsv` for each seed. The summary records the buffer source, peptide concurrency,
+`maxConcurrentTargetWindows`, target-schedule and measured-peak scan counts, and the scorer’s full-RT stripe counts
+and duty cycles. An assigned seed is flagged as ready for scoring when each selected stripe has at
+least 10 scans and a finite positive duty cycle. A stripe can pass this check while an individual
+target has sparse coverage. Results flagged as ineligible remain available for inspection.
 
 ## All commands
 
