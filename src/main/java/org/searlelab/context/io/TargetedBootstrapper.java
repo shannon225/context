@@ -12,8 +12,10 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map.Entry;
 import java.util.Optional;
+import java.util.function.ToDoubleFunction;
 
 import org.searlelab.context.datastructures.IsolationWindow;
 import org.searlelab.msrawjava.io.encyclopedia.EncyclopeDIAFile;
@@ -99,6 +101,10 @@ public class TargetedBootstrapper {
 			writeAssayList(isolationWindows, assayOutputPath);
 			writeEntrapmentAssignments(isolationWindows, trapsPerTarget, assignmentOutputPath);
 		}
+	}
+
+	public void execute(String libraryPath, String rawFilePath, BootstrapOptions options) throws Exception {
+		WindowAwareBootstrapRun.execute(this, Path.of(libraryPath), Path.of(rawFilePath), options);
 	}
 
 	public ArrayList<IsolationWindow> selectTargets(int numberOfPeptides, AminoAcidConstants aaConstants, int i,
@@ -335,22 +341,27 @@ public class TargetedBootstrapper {
 	// their order in entriesByMz (lower m/z, then library order).
 	static ArrayList<LibraryEntry> candidatesInWindow(ArrayList<LibraryEntry> entriesByMz, double targetMz, double lowerMz,
 			double upperMz) {
+		int first = firstAtOrAbove(entriesByMz, LibraryEntry::getPrecursorMZ, lowerMz);
+		ArrayList<LibraryEntry> candidates = new ArrayList<>();
+		for (int j = first; j < entriesByMz.size() && entriesByMz.get(j).getPrecursorMZ() <= upperMz; j++) {
+			candidates.add(entriesByMz.get(j));
+		}
+		candidates.sort(Comparator.comparingDouble(entry -> Math.abs(entry.getPrecursorMZ() - targetMz)));
+		return candidates;
+	}
+
+	static <T> int firstAtOrAbove(List<T> entries, ToDoubleFunction<T> mz, double lowerMz) {
 		int low = 0;
-		int high = entriesByMz.size();
+		int high = entries.size();
 		while (low < high) {
 			int mid = (low + high) >>> 1;
-			if (entriesByMz.get(mid).getPrecursorMZ() < lowerMz) {
+			if (mz.applyAsDouble(entries.get(mid)) < lowerMz) {
 				low = mid + 1;
 			} else {
 				high = mid;
 			}
 		}
-		ArrayList<LibraryEntry> candidates = new ArrayList<>();
-		for (int j = low; j < entriesByMz.size() && entriesByMz.get(j).getPrecursorMZ() <= upperMz; j++) {
-			candidates.add(entriesByMz.get(j));
-		}
-		candidates.sort(Comparator.comparingDouble(entry -> Math.abs(entry.getPrecursorMZ() - targetMz)));
-		return candidates;
+		return low;
 	}
 
 // First function - Randomly Selects Precursors from a library, places on a list
