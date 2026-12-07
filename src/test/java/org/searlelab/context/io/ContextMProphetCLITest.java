@@ -22,6 +22,8 @@ public class ContextMProphetCLITest {
 		Context.main(new String[] {"mprophet", "-h"});
 		assertEquals("true", ContextMProphetCLI.parse(new String[] {"-generateDecoys", "-fdr", "0.01"})
 				.get("-generateDecoys"));
+		var raw = ContextMProphetCLI.parse(new String[] {"--analyzer", "Orbitrap/Iontrap"});
+		assertEquals("Orbitrap/Iontrap", ContextFeatureScorerCLI.scoringOptions(raw).analyzer().toString());
 	}
 
 	@Test
@@ -38,7 +40,7 @@ public class ContextMProphetCLITest {
 						"-reference", reference.toString(), "-f", fasta.toString(), "-generateDecoys"}));
 		assertTrue(directDecoys.getMessage().contains("only to raw"));
 		for (String[] storeOption : new String[][] {{"--prediction-store", folder.getRoot().getPath()},
-				{"--clear-stale-store-lock", "true"}}) {
+				{"--clear-stale-store-lock", "true"}, {"--analyzer", "Iontrap/Iontrap"}}) {
 			IllegalArgumentException directStore = assertThrows(IllegalArgumentException.class,
 					() -> ContextMProphetCLI.run(new String[] {"-background", background.toString(),
 							"-reference", reference.toString(), "-f", fasta.toString(), storeOption[0], storeOption[1]}));

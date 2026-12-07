@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Map;
 import java.util.zip.DataFormatException;
 
@@ -18,11 +19,13 @@ import edu.washington.gs.maccoss.encyclopedia.algorithms.library.EncyclopediaTwo
 import edu.washington.gs.maccoss.encyclopedia.algorithms.library.EncyclopediaTwoDecoyStrategy;
 import edu.washington.gs.maccoss.encyclopedia.algorithms.library.LibraryScoringFactory;
 import edu.washington.gs.maccoss.encyclopedia.datastructures.SearchParameters;
+import edu.washington.gs.maccoss.encyclopedia.datastructures.parameters.InstrumentSpecificSearchParameters;
 import edu.washington.gs.maccoss.encyclopedia.filereaders.BlibToLibraryConverter;
 import edu.washington.gs.maccoss.encyclopedia.filereaders.LibraryInterface;
 import edu.washington.gs.maccoss.encyclopedia.filereaders.LibraryFile;
 import edu.washington.gs.maccoss.encyclopedia.filereaders.SearchParameterParser;
 import edu.washington.gs.maccoss.encyclopedia.utils.Logger;
+import edu.washington.gs.maccoss.encyclopedia.utils.EncyclopediaException;
 import edu.washington.gs.maccoss.encyclopedia.utils.massspec.PeptideUtils;
 import edu.washington.gs.maccoss.encyclopedia.utils.threading.EmptyProgressIndicator;
 import edu.washington.gs.maccoss.encyclopedia.utils.threading.ProgressIndicator;
@@ -43,13 +46,21 @@ public class ContextFeatureScorer {
 	/**
 	 * {@code predictionStore} null means the default {@code prediction-cache} folder beside the run outputs.
 	 * {@code clearStaleStoreLock} clears a prediction store write lock left by an interrupted run.
+	 * {@code analyzer} null preserves the default search parameters.
 	 */
 	public record Options(int predictionNce, byte predictionDefaultCharge, boolean adjustNceForDia,
-			boolean candidateDiagnostics, boolean allowLegacyFeatures, File predictionStore, boolean clearStaleStoreLock) {
+			boolean candidateDiagnostics, boolean allowLegacyFeatures, File predictionStore, boolean clearStaleStoreLock,
+			InstrumentSpecificSearchParameters analyzer) {
 		public Options {
 			if (predictionNce <= 0 || predictionDefaultCharge <= 0) {
 				throw new IllegalArgumentException("Prediction NCE and default charge must be positive");
 			}
+		}
+
+		public Options(int predictionNce, byte predictionDefaultCharge, boolean adjustNceForDia,
+				boolean candidateDiagnostics, boolean allowLegacyFeatures, File predictionStore, boolean clearStaleStoreLock) {
+			this(predictionNce, predictionDefaultCharge, adjustNceForDia, candidateDiagnostics, allowLegacyFeatures,
+					predictionStore, clearStaleStoreLock, null);
 		}
 
 		public Options(int predictionNce, byte predictionDefaultCharge, boolean adjustNceForDia,
@@ -98,7 +109,7 @@ public class ContextFeatureScorer {
 
 	private static final java.util.Set<String> POSITIONAL_OPTIONS = java.util.Set.of("--prediction-nce",
 			"--prediction-default-charge", "--adjust-nce-for-dia", "--candidate-diagnostics", "--allow-legacy-features",
-			"--prediction-store", "--clear-stale-store-lock");
+			"--prediction-store", "--clear-stale-store-lock", "--analyzer");
 
 	/** Optional scoring flags after the four positional paths; with none, the defaults apply as before. */
 	static Options positionalOptions(String[] flags) {
@@ -108,6 +119,45 @@ public class ContextFeatureScorer {
 			if (!POSITIONAL_OPTIONS.contains(flag)) throw new IllegalArgumentException("Unsupported option for features: " + flag);
 		}
 		return ContextFeatureScorerCLI.scoringOptions(arguments);
+	}
+
+	public static InstrumentSpecificSearchParameters parseAnalyzer(String value) {
+		if (value == null) return null;
+		try {
+			return InstrumentSpecificSearchParameters.fromString(encyclopediaAnalyzerName(value.strip()));
+		} catch (EncyclopediaException e) {
+			throw new IllegalArgumentException("Unknown --analyzer " + value + ". Choose Orbitrap/Orbitrap, "
+					+ "Iontrap/Iontrap, Orbitrap/Iontrap, Iontrap/Orbitrap, Orbitrap/Astral, or ToF.", e);
+		}
+	}
+
+	private static String encyclopediaAnalyzerName(String name) {
+		// Encyclopedia 6.9.23 needs the unslashed aliases for the two mixed ion-trap presets.
+		return switch (name.toLowerCase(Locale.ROOT)) {
+			case "orbitrap/iontrap" -> "OrbitrapIontrap";
+			case "iontrap/orbitrap" -> "IontrapOrbitrap";
+			default -> name;
+		};
+	}
+
+	static SearchParameters searchParameters(InstrumentSpecificSearchParameters analyzer) {
+		if (analyzer == null) return SearchParameterParser.getDefaultParametersObject();
+		var values = analyzer.overwriteParameters(SearchParameterParser.getDefaultParameters());
+		values.put(SearchParameters.INSTRUMENT, encyclopediaAnalyzerName(analyzer.toString()));
+		return SearchParameterParser.parseParameters(values);
+	}
+
+	static String analyzerDiagnostic(InstrumentSpecificSearchParameters selected, String libraryAnalyzer) {
+		if (selected == null || libraryAnalyzer == null || libraryAnalyzer.isBlank()) return null;
+		try {
+			var recorded = parseAnalyzer(libraryAnalyzer);
+			if (selected == recorded) return null;
+			return "Warning: requested acquisition analyzer " + selected + " differs from the source library analyzer "
+					+ recorded + ". Using " + selected + " for feature extraction.";
+		} catch (IllegalArgumentException e) {
+			return "Warning: cannot compare unrecognized source library analyzer metadata (" + libraryAnalyzer
+					+ "). Using " + selected + " for feature extraction.";
+		}
 	}
 
 	static IsolationWindow findMatchingMassListWindow(ScoredFeature feature, ArrayList<IsolationWindow> targetWindows,
@@ -190,10 +240,19 @@ public class ContextFeatureScorer {
 		File effectiveMassList = prepareMassList(massListPath, baseName, shuffledSeed);
 
 		// Set up the variables to run an Encyclopedia job
-		SearchParameters params = SearchParameterParser.getDefaultParametersObject();
+		SearchParameters params = searchParameters(options.analyzer());
+		Logger.logLine("Context feature search analyzer: " + params.getInstrument()
+				+ ", precursor tolerance: " + params.getPrecursorTolerance()
+				+ ", acquired-fragment tolerance: " + params.getFragmentTolerance()
+				+ ", library-fragment tolerance: " + params.getLibraryFragmentTolerance()
+				+ ", fragmentation: " + params.getFragType());
 		LibraryScoringFactory scoringForLibrary = new ContextEncyclopediaScoringFactory(params);
 		LibraryInterface interfaceForLibrary = BlibToLibraryConverter.getFile(library, fasta, params);
 		try {
+		if (options.analyzer() != null && interfaceForLibrary instanceof LibraryFile libraryFile) {
+			String warning = analyzerDiagnostic(options.analyzer(), libraryFile.getMetadata().get(SearchParameters.INSTRUMENT));
+			if (warning != null) Logger.logLine(warning);
+		}
 
 		File outputPrefix = new File(baseName);
 
@@ -212,6 +271,10 @@ public class ContextFeatureScorer {
 
 			boolean reuse = featuresToSplit.exists() && featuresToSplit.canRead();
 			if (reuse && options.allowLegacyFeatures() && !pairSidecar.exists() && !identityManifest.exists()) {
+				if (options.analyzer() != null) {
+					throw new IOException("Cannot verify --analyzer for legacy feature file: " + featuresToSplit
+							+ ". Score a fresh acquisition copy to apply the selected analyzer.");
+				}
 				Logger.logLine("Using an explicitly accepted legacy feature file without Context pairing: " + featuresToSplit);
 			} else {
 				if (reuse) ContextFeatureCacheIdentity.requireCompanions(identityManifest, featuresToSplit, pairSidecar);

@@ -2,7 +2,7 @@
 
 ## Active feature checklists
 
-- [CTX-021b — Opt-in fixed-window targeted bootstrap assays](docs/tasks/CTX-021.md) — Bootstrap and approved scorer corrections implemented on `ctx021b`. All 27 production Context mProphet runs passed strict pair validation. Final review and Report pending.
+- [CTX-021b — Opt-in fixed-window targeted bootstrap assays](docs/tasks/CTX-021.md) — Bootstrap, scorer corrections, and the analyzer option are implemented on `ctx021b`. Original Percolator + Context runs and explicit IL2A ion-trap verification are recorded. Final review and Report pending.
 
 ## CTX-016 — EncyclopediaTwo matched decoys and competition (archived; closed 2026-11-01)
 

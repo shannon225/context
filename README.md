@@ -256,6 +256,7 @@ java -jar context.jar mprophet \
 | `--foldFile` | — | `mprophet` only, diagnostic: train on the training/testing folds Context-MS exported (`docs/validation/ctx018_compare.py run-context-ms --export-folds`) instead of a random split, to compare the two tools without fold randomness |
 | `--allow-legacy-features` | `false` | accept older direct split files without pair sidecars (`percolator` and `mprophet`) |
 | `--prediction-store` | `prediction-cache` beside the acquisition | folder for stored predictions and shared working libraries (`features`, `features-folder`, and raw `percolator` and `mprophet` runs) |
+| `--analyzer` | existing Orbitrap/Orbitrap search defaults | acquisition analyzer preset for feature extraction (`features`, `features-folder`, and raw `percolator` and `mprophet` runs) |
 | `--clear-stale-store-lock` | `false` | clear a prediction store lock left by an interrupted run (same commands) |
 
 The `mprophet` command accepts only the flags shown in its `-h` output; `-generateDecoys`
@@ -295,6 +296,26 @@ java -jar context.jar features-folder \
   --library library.elib --fasta database.fasta --dia-folder input_runs \
   --start-seed 1 --end-seed 10
 ```
+
+Use `--analyzer Iontrap/Iontrap` for acquisitions with ion-trap MS1 and MS2, or
+`--analyzer Orbitrap/Iontrap` for Orbitrap MS1 with ion-trap MS2. Paired names are
+ordered MS1/MS2. Context uses the corresponding Encyclopedia acquisition preset.
+
+| Preset | MS1 precursor tolerance | MS2 fragment tolerance | Aliases |
+|---|---:|---:|---|
+| `Orbitrap/Orbitrap` | 10 ppm | 10 ppm | `Orbitrap`, `Orbi`, `OT` |
+| `Iontrap/Iontrap` | 0.4 Da | 0.4 Da | `Iontrap`, `LIT`, `IT` |
+| `Orbitrap/Iontrap` | 10 ppm | 0.4 Da | `OrbitrapIontrap`, `OT/IT` |
+| `Iontrap/Orbitrap` | 0.4 Da | 10 ppm | `IontrapOrbitrap` |
+| `Orbitrap/Astral` | 10 ppm | 10 ppm | `Astral` |
+| `ToF` | 25 ppm | 25 ppm | — |
+
+Names are case-insensitive. Context logs the effective feature search settings and warns
+when the explicitly selected analyzer differs from the one recorded in the source library.
+The selection applies to the acquisition. Fragmentation chemistry and the predicted
+library's fragment tolerance keep their separate defaults. Omit the option to preserve the
+existing search defaults. When changing the analyzer for a previously scored run, score a
+fresh acquisition copy to keep the previous feature cache available.
 
 The defaults Ariana selected are `--prediction-nce 27`, `--prediction-default-charge 2`, and
 `--adjust-nce-for-dia true`. The charge setting is the NCE reference charge; each prediction

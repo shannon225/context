@@ -3,6 +3,7 @@ package org.searlelab.context.io;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotEquals;
 
 import java.io.File;
 import java.io.IOException;
@@ -12,6 +13,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
+import org.searlelab.context.encyclopedia.ContextWorkingLibraryPreparer;
 
 import edu.washington.gs.maccoss.encyclopedia.filereaders.SearchParameterParser;
 
@@ -111,6 +113,28 @@ public class ContextFeatureCacheIdentityTest {
 		assertEquals(initial, identity(library, run, fasta, massList));
 		Files.writeString(new File(nested, "b.bin").toPath(), "changed");
 		assertTrue(!initial.equals(identity(library, run, fasta, massList)));
+	}
+
+	@Test
+	public void separatesAnalyzerProfilesAndSharesAliases() throws Exception {
+		File library = file("source.elib", "library");
+		File run = file("run.dia", "run");
+		File fasta = file("proteins.fasta", "fasta");
+		File massList = file("mass.txt", "mass");
+		var defaults = ContextFeatureScorer.Options.defaults();
+		var iontrap = ContextFeatureScorer.positionalOptions(new String[] {"--analyzer", "Iontrap/Iontrap"});
+		var alias = ContextFeatureScorer.positionalOptions(new String[] {"--analyzer", "IT"});
+		var params = ContextFeatureScorer.searchParameters(iontrap.analyzer());
+		var original = ContextFeatureScorer.searchParameters(defaults.analyzer());
+		var prediction = new ContextWorkingLibraryPreparer.Settings(27, (byte) 2, true);
+
+		String iontrapIdentity = ContextFeatureCacheIdentity.inputs(library, run, fasta, massList, params, iontrap);
+		assertNotEquals(ContextFeatureCacheIdentity.inputs(library, run, fasta, massList, original, defaults),
+				iontrapIdentity);
+		assertEquals(iontrapIdentity, ContextFeatureCacheIdentity.inputs(library, run, fasta, massList,
+				ContextFeatureScorer.searchParameters(alias.analyzer()), alias));
+		assertNotEquals(ContextFeatureCacheIdentity.workingLibraryInputs(library, fasta, original, prediction),
+				ContextFeatureCacheIdentity.workingLibraryInputs(library, fasta, params, prediction));
 	}
 
 	private static String identity(File library, File run, File fasta, File massList) throws Exception {

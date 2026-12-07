@@ -16,7 +16,8 @@ import edu.washington.gs.maccoss.encyclopedia.filereaders.SearchParameterParser;
 /** Runs the existing background-trained Context mProphet workflow from the public command. */
 public final class ContextMProphetCLI {
 	private static final Set<String> FLAGS = Set.of("-i", "-l", "-f", "-massList", "-background",
-			"-reference", "-o", "-prefix", "-fdr", "-seed", "--foldFile", "--allow-legacy-features", "--prediction-store", "--clear-stale-store-lock");
+			"-reference", "-o", "-prefix", "-fdr", "-seed", "--foldFile", "--allow-legacy-features",
+			"--prediction-store", "--clear-stale-store-lock", "--analyzer");
 
 	private ContextMProphetCLI() {}
 
@@ -31,7 +32,7 @@ public final class ContextMProphetCLI {
 		if (direct == (options.containsKey("-i") || options.containsKey("-l") || options.containsKey("-massList"))) {
 			throw new IllegalArgumentException("Use either -background/-reference or -i/-l/-massList with -f");
 		}
-		for (String rawOnly : new String[] {"-generateDecoys", "--prediction-store", "--clear-stale-store-lock"}) {
+		for (String rawOnly : new String[] {"-generateDecoys", "--prediction-store", "--clear-stale-store-lock", "--analyzer"}) {
 			if (direct && options.containsKey(rawOnly)) {
 				throw new IllegalArgumentException(rawOnly + " applies only to raw acquisition inputs");
 			}
@@ -53,11 +54,7 @@ public final class ContextMProphetCLI {
 			File library = readable(options, "-l");
 			File massList = readable(options, "-massList");
 			String base = RawFiles.stripExtension(dia.getAbsolutePath());
-			ContextFeatureScorer.Options defaults = ContextFeatureScorer.Options.defaults();
-			ContextFeatureScorer.Options scoringOptions = new ContextFeatureScorer.Options(defaults.predictionNce(),
-					defaults.predictionDefaultCharge(), defaults.adjustNceForDia(), defaults.candidateDiagnostics(), allowLegacy,
-					ContextFeatureScorerCLI.predictionStore(options.get("--prediction-store")),
-					Boolean.parseBoolean(options.getOrDefault("--clear-stale-store-lock", "false")));
+			ContextFeatureScorer.Options scoringOptions = ContextFeatureScorerCLI.scoringOptions(options);
 			ContextFeatureScorer.scoreFeaturesForContext(library, dia, fasta, base, massList.getAbsolutePath(), 0,
 					scoringOptions);
 			background = new File(base + "_background.features.txt");
@@ -132,5 +129,6 @@ public final class ContextMProphetCLI {
 		System.out.println("-generateDecoys is accepted for raw runs; Context scoring ensures assay decoys when needed.");
 		System.out.println("Raw runs only: --prediction-store <folder> shares stored predictions across folders (default:");
 		System.out.println("prediction-cache beside the acquisition); --clear-stale-store-lock true clears a lock left by an interrupted run.");
+		System.out.println("Raw runs only: --analyzer <MS1/MS2> selects the acquisition preset, for example Iontrap/Iontrap.");
 	}
 }

@@ -35,7 +35,7 @@ public class ContextPercolatorExecutorCLI {
 			boolean standardPercolator = DirectoryOptions.isEnabled(arguments, "-standardPercolator");
 			
 			if (standardPercolator) {
-				rejectStoreOptionsWithoutRawInput(arguments);
+				rejectRawScoringOptions(arguments);
 				for (String contextOnly : new String[] { "-seed", "--pepMethod" }) {
 					if (arguments.containsKey(contextOnly)) {
 						throw new IllegalArgumentException(contextOnly + " applies to the Context workflow, not -standardPercolator");
@@ -55,7 +55,7 @@ public class ContextPercolatorExecutorCLI {
 			
 
 			if (arguments.containsKey("-background") && arguments.containsKey("-reference")) {
-				rejectStoreOptionsWithoutRawInput(arguments);
+				rejectRawScoringOptions(arguments);
 				File background = requiredFile(arguments, "-background");
 				File reference = requiredFile(arguments, "-reference");
 				File fasta = requiredFile(arguments, "-f");
@@ -97,14 +97,14 @@ public class ContextPercolatorExecutorCLI {
 		HashMap<String, String> parameters = SearchParameterParser.getDefaultParameters();
 		for (String contextFlag : new String[] { "-i", "-l", "-f", "-massList", "-fdr", "-o", "-outdir", "-prefix", "-seed", "--pepMethod",
 					"-background", "-reference", "-features", "-standardPercolator", "-pyisopep", "-generateDecoys", "--allow-legacy-features",
-					"--prediction-store", "--clear-stale-store-lock", "-h", "-help", "--help" }) {
+					"--prediction-store", "--clear-stale-store-lock", "--analyzer", "-h", "-help", "--help" }) {
 			arguments.remove(contextFlag);
 		}
 		parameters.putAll(arguments);
 		return parameters;
 	}
 
-	/** Prediction store options for the raw -i/-l/-f/-massList route; other settings keep the Context defaults. */
+	/** Options for the raw -i/-l/-f/-massList feature scoring route. */
 	static ContextFeatureScorer.Options rawScoringOptions(HashMap<String, String> arguments) {
 		String clear = arguments.getOrDefault("--clear-stale-store-lock", "false");
 		if (!"true".equalsIgnoreCase(clear) && !"false".equalsIgnoreCase(clear)) {
@@ -113,12 +113,13 @@ public class ContextPercolatorExecutorCLI {
 		ContextFeatureScorer.Options defaults = ContextFeatureScorer.Options.defaults();
 		return new ContextFeatureScorer.Options(defaults.predictionNce(), defaults.predictionDefaultCharge(),
 				defaults.adjustNceForDia(), defaults.candidateDiagnostics(), defaults.allowLegacyFeatures(),
-				ContextFeatureScorerCLI.predictionStore(arguments.get("--prediction-store")), Boolean.parseBoolean(clear));
+				ContextFeatureScorerCLI.predictionStore(arguments.get("--prediction-store")), Boolean.parseBoolean(clear),
+				ContextFeatureScorer.parseAnalyzer(arguments.get("--analyzer")));
 	}
 
-	/** Split and standard routes do not score features, so the prediction store options would have no effect. */
-	static void rejectStoreOptionsWithoutRawInput(HashMap<String, String> arguments) {
-		for (String flag : new String[] {"--prediction-store", "--clear-stale-store-lock"}) {
+	/** Split and standard routes do not extract features. */
+	static void rejectRawScoringOptions(HashMap<String, String> arguments) {
+		for (String flag : new String[] {"--prediction-store", "--clear-stale-store-lock", "--analyzer"}) {
 			if (arguments.containsKey(flag)) {
 				throw new IllegalArgumentException(flag + " applies only to raw -i/-l/-f/-massList runs");
 			}
@@ -168,6 +169,7 @@ public class ContextPercolatorExecutorCLI {
 		Logger.timelessLogLine("  -massList <file>   assay / mass-list .txt or .csv");
 		Logger.timelessLogLine("  --prediction-store <folder>  stored predictions and shared working libraries (default: prediction-cache beside the acquisition)");
 		Logger.timelessLogLine("  --clear-stale-store-lock true  clear a prediction store lock left by an interrupted run");
+		Logger.timelessLogLine("  --analyzer <MS1/MS2>  select the acquisition preset, for example Iontrap/Iontrap");
 		Logger.timelessLogLine("");
 		Logger.timelessLogLine("Or from feature files that were already split:");
 		Logger.timelessLogLine("  -background <file> background feature TSV");

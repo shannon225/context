@@ -41,27 +41,29 @@ public class ContextPercolatorExecutorCLITest {
 	public void rawRouteAcceptsPredictionStoreFlags() throws Exception {
 		File store = folder.newFolder("shared-store");
 		HashMap<String, String> arguments = CommandLineParser.parseArguments(new String[] {"--prediction-store",
-				store.getPath(), "--clear-stale-store-lock", "true"});
+				store.getPath(), "--clear-stale-store-lock", "true", "--analyzer", "Iontrap/Orbitrap"});
 		ContextFeatureScorer.Options options = ContextPercolatorExecutorCLI.rawScoringOptions(arguments);
 		assertEquals(store, options.predictionStore());
 		assertTrue(options.clearStaleStoreLock());
+		assertEquals("Iontrap/Orbitrap", options.analyzer().toString());
 		assertEquals(ContextFeatureScorer.Options.defaults().predictionNce(), options.predictionNce());
 		ContextFeatureScorer.Options defaults = ContextPercolatorExecutorCLI.rawScoringOptions(new HashMap<>());
 		assertNull(defaults.predictionStore());
+		assertNull(defaults.analyzer());
 		assertFalse(defaults.clearStaleStoreLock());
 		assertThrows(IllegalArgumentException.class, () -> ContextPercolatorExecutorCLI.rawScoringOptions(
 				CommandLineParser.parseArguments(new String[] {"--clear-stale-store-lock", "yes"})));
 	}
 
 	@Test
-	public void splitAndStandardRoutesRejectPredictionStoreFlags() {
-		for (String flag : new String[] {"--prediction-store", "--clear-stale-store-lock"}) {
+	public void splitAndStandardRoutesRejectRawScoringFlags() {
+		for (String flag : new String[] {"--prediction-store", "--clear-stale-store-lock", "--analyzer"}) {
 			HashMap<String, String> arguments = CommandLineParser.parseArguments(new String[] {flag, "value"});
 			IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
-					() -> ContextPercolatorExecutorCLI.rejectStoreOptionsWithoutRawInput(arguments));
+					() -> ContextPercolatorExecutorCLI.rejectRawScoringOptions(arguments));
 			assertTrue(error.getMessage(), error.getMessage().contains(flag + " applies only to raw"));
 		}
-		ContextPercolatorExecutorCLI.rejectStoreOptionsWithoutRawInput(
+		ContextPercolatorExecutorCLI.rejectRawScoringOptions(
 				CommandLineParser.parseArguments(new String[] {"-fdr", "0.01"}));
 	}
 }

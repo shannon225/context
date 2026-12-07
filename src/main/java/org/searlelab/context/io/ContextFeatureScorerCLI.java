@@ -16,7 +16,7 @@ public class ContextFeatureScorerCLI {
 	private static final Set<String> ALLOWED_ARGUMENTS = Set.of("--library", "--fasta", "--dia-folder", "--start-seed",
 			"--end-seed", "--input-prefix", "--prediction-nce", "--prediction-default-charge",
 			"--adjust-nce-for-dia", "--candidate-diagnostics", "--allow-legacy-features", "--prediction-store",
-			"--clear-stale-store-lock");
+			"--clear-stale-store-lock", "--analyzer");
 
 	public static void main(String[] args) {
 
@@ -204,7 +204,8 @@ public class ContextFeatureScorerCLI {
 				parseBoolean(arguments.getOrDefault("--candidate-diagnostics", "false"), "--candidate-diagnostics"),
 				parseBoolean(arguments.getOrDefault("--allow-legacy-features", "false"), "--allow-legacy-features"),
 				predictionStore(arguments.get("--prediction-store")),
-				parseBoolean(arguments.getOrDefault("--clear-stale-store-lock", "false"), "--clear-stale-store-lock"));
+				parseBoolean(arguments.getOrDefault("--clear-stale-store-lock", "false"), "--clear-stale-store-lock"),
+				ContextFeatureScorer.parseAnalyzer(arguments.get("--analyzer")));
 	}
 
 	/** Null keeps the default prediction-cache folder beside the run outputs. */
@@ -252,6 +253,7 @@ public class ContextFeatureScorerCLI {
 		System.out.println("  --end-seed     Last seed to process; default: " + DEFAULT_END_SEED);
 		System.out.println("  --input-prefix Literal text immediately before the seed; default: "
 				+ AssaySchedulePairMatcher.DEFAULT_INPUT_PREFIX);
+		System.out.println("  --analyzer     Acquisition preset (MS1/MS2), for example Iontrap/Iontrap or Orbitrap/Astral.");
 		System.out.println("  --prediction-nce NCE for exact target/decoy predictions; default: 27.");
 		System.out.println("  --prediction-default-charge NCE reference charge; default: 2.");
 		System.out.println("  --adjust-nce-for-dia Apply DIA NCE conversion; default: true.");
