@@ -182,7 +182,7 @@ final class WindowAwareBootstrapRun {
 	}
 
 	record MaskStats(int precursorCount, int fragmentCount, int fractionCount,
-			Map<MassWindow, ArrayList<Scan>> scans, Map<Range, WindowData> ranges) {
+			Map<MassWindow, ArrayList<Scan>> scans, Map<Range, WindowData> ranges, Map<Range, List<MassWindow>> members) {
 	}
 
 	static MaskStats writeMask(EncyclopeDIAFile source, FixedWindowGrid grid, List<Target> targets,
@@ -232,22 +232,30 @@ final class WindowAwareBootstrapRun {
 					masked.addStripe(fragments);
 				}
 
-				Range range = new Range(window.lower(), window.upper());
-				WindowData data = source.getRanges().get(range);
-				ranges.putIfAbsent(range, data == null ? new WindowData(0, 0) : data);
 				ArrayList<PrecursorScan> precursors = source.getPrecursors(start, stop);
 				precursors.removeIf(scan -> scan.getScanStartTime() < row.start() || scan.getScanStartTime() > row.stop()
 						|| scan.getIsolationWindowLower() > window.lower() || scan.getIsolationWindowUpper() < window.upper()
 						|| !precursorIds.add(scan.getSpectrumIndex()));
 				masked.addPrecursor(precursors);
 			}
-			if (ranges.size() != retained.size()) {
-				throw new IOException("Distinct selected MS2 windows collapse to the same scorer range");
+			var sourceRanges = source.getRanges();
+			var rangeOrder = java.util.Comparator.comparingDouble(Range::getStart).thenComparingDouble(Range::getStop);
+			var orderedSourceRanges = sourceRanges.keySet().stream().sorted(rangeOrder).toList();
+			Map<Range, List<MassWindow>> members = new HashMap<>();
+			for (MassWindow window : retained.keySet().stream().sorted(FixedWindowGrid.WINDOW_ORDER).toList()) {
+				Range exact = new Range(window.lower(), window.upper());
+				Range representative = orderedSourceRanges.stream()
+						.filter(range -> range.hashCode() == exact.hashCode() && range.equals(exact))
+						.findFirst().orElse(exact);
+				members.computeIfAbsent(representative, key -> new ArrayList<>()).add(window);
+			}
+			for (Range representative : members.keySet()) {
+				ranges.put(representative, sourceRanges.getOrDefault(representative, new WindowData(0, 0)));
 			}
 			masked.setRanges(ranges);
 			masked.saveAsFile(output.toFile());
 			restoreExactRetentionTimes(output, retained);
-			return new MaskStats(precursorIds.size(), fragmentIds.size(), fractions.size(), retained, ranges);
+			return new MaskStats(precursorIds.size(), fragmentIds.size(), fractions.size(), retained, ranges, members);
 		} finally {
 			masked.close();
 		}
@@ -299,10 +307,10 @@ final class WindowAwareBootstrapRun {
 
 			int failedStripes = 0;
 			// Score eligibility follows the reopened scorer query, while per-target coverage uses exact window identity.
-			List<MassWindow> windows = expectedScans.keySet().stream().sorted(FixedWindowGrid.WINDOW_ORDER).toList();
-			for (int i = 0; i < windows.size(); i++) {
-				MassWindow window = windows.get(i);
-				Range range = new Range(window.lower(), window.upper());
+			List<Range> stripes = expected.ranges().keySet().stream().sorted(
+					java.util.Comparator.comparingDouble(Range::getStart).thenComparingDouble(Range::getStop)).toList();
+			for (int i = 0; i < stripes.size(); i++) {
+				Range range = stripes.get(i);
 				WindowData stored = readRanges.get(range);
 				WindowData expectedData = expected.ranges().get(range);
 				if (stored == null || expectedData == null
@@ -310,18 +318,28 @@ final class WindowAwareBootstrapRun {
 						|| stored.getNumberOfMSMS() != expectedData.getNumberOfMSMS()
 						|| !stored.getIonMobilityRange().equals(expectedData.getIonMobilityRange())
 						|| !stored.getRtRange().equals(expectedData.getRtRange())) {
-					throw new IOException("Reopened DIA range metadata differs for " + window);
+					throw new IOException("Reopened DIA range metadata differs for " + range);
 				}
 				float duty = stored.getAverageDutyCycle();
-				int count = reopened.getStripes(range.getMiddle(), -Float.MAX_VALUE, Float.MAX_VALUE,
-						EncyclopediaTwo.useSqrt).size();
-				boolean dutyOk = Float.isFinite(duty) && duty > 0;
+				var scoredScans = reopened.getStripes(range.getMiddle(), -Float.MAX_VALUE, Float.MAX_VALUE,
+						EncyclopediaTwo.useSqrt);
+				List<MassWindow> members = expected.members().get(range);
+				Set<Integer> scoredIds = new HashSet<>();
+				scoredScans.forEach(scan -> scoredIds.add(scan.getSpectrumIndex()));
+				for (MassWindow member : members) {
+					if (expectedScans.get(member).stream().anyMatch(scan -> !scoredIds.contains(scan.index()))) {
+						throw new IOException("Scorer midpoint for " + range + " misses retained scans from " + member);
+					}
+				}
+				int count = scoredScans.size();
+				boolean dutyOk = EncyclopediaTwo.validDutyCycle(duty);
 				boolean sufficient = count >= EncyclopediaTwo.MINIMUM_STRIPE_SCANS;
 				if (!dutyOk || !sufficient) {
 					failedStripes++;
 				}
 				String key = "stripe." + (i + 1) + ".";
-				summary.put(key + "window", window.lower() + ":" + window.upper());
+				summary.put(key + "window", range.getStart() + ":" + range.getStop());
+				summary.put(key + "exactWindowCount", members.size());
 				summary.put(key + "midpointQueryMs2", count);
 				summary.put(key + "dutyCycleSeconds", duty);
 				summary.put(key + "validDutyCycle", dutyOk);

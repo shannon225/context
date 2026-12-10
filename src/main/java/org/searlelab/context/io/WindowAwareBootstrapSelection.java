@@ -65,7 +65,7 @@ final class WindowAwareBootstrapSelection {
 	Outcome select(int seed) {
 		List<Target> targets = new ArrayList<>();
 		Set<String> selected = new HashSet<>();
-		Set<String> rejected = new HashSet<>();
+		Map<Set<Target>, Set<Target>> failedCompletions = new HashMap<>();
 		Schedule schedule = new Schedule();
 		int randomState = 1 + seed;
 		int draws = 0;
@@ -81,7 +81,12 @@ final class WindowAwareBootstrapSelection {
 				randomState = RandomGenerator.randomInt(randomState);
 				draws++;
 				Target candidate = placements.get((int) (Math.abs((long) randomState) % rows.size()));
-				if (candidate == null || selected.contains(candidate.row.sequence()) || rejected.contains(candidate.row.sequence())) {
+				if (candidate == null || selected.contains(candidate.row.sequence())) {
+					continue;
+				}
+				// Only a complete, previously failed combination rules out this placement.
+				if (!failedCompletions.isEmpty() && targets.size() + 1 == options.peptides()
+						&& failedCompletions.getOrDefault(Set.copyOf(targets), Set.of()).contains(candidate)) {
 					continue;
 				}
 				schedule.change(candidate.row, 1);
@@ -118,7 +123,9 @@ final class WindowAwareBootstrapSelection {
 				Target removed = targets.remove((int) matching.unfilled().get(idx));
 				schedule.change(removed.row, -1);
 				selected.remove(removed.row.sequence());
-				rejected.add(removed.row.sequence());
+				if (matching.unfilled().size() == 1) {
+					failedCompletions.computeIfAbsent(Set.copyOf(targets), key -> new HashSet<>()).add(removed);
+				}
 			}
 		}
 

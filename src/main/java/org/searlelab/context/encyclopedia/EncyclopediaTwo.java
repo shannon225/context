@@ -96,6 +96,10 @@ public class EncyclopediaTwo {
 	public static final boolean useSqrt = false;
 	public static final int MINIMUM_STRIPE_SCANS = 10;
 
+	public static boolean validDutyCycle(float dutyCycle) {
+		return Float.isFinite(dutyCycle) && dutyCycle > 0;
+	}
+
 	public static void main(String[] args) {
 		HashMap<String, String> arguments = CommandLineParser.parseArguments(args);
 		arguments = InstrumentSpecificSearchParameters.checkParameters(arguments);
@@ -472,13 +476,7 @@ public class EncyclopediaTwo {
 				progress.update(baseMessage, baseProgress);
 
 				float dutyCycle = stripefile.getRanges().get(range).getAverageDutyCycle();
-				if (dutyCycle <= 0f) {
-					// A stripe with only one scan will get duty cycle
-					// of zero. This will only happen in the case of a
-					// bad file, or DDA data (where precursor ranges are
-					// typically unique). Note that this doesn't guard
-					// against (positive) infinity or NaN, but if these
-					// values occur it's unclear how to interpret them.
+				if (!validDutyCycle(dutyCycle)) {
 					continue;
 				}
 				ArrayList<FragmentScan> stripes = stripefile.getStripes(

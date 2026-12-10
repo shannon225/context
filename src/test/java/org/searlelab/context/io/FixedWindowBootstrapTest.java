@@ -73,6 +73,46 @@ public class FixedWindowBootstrapTest {
 	}
 
 	@Test
+	public void replacesFailedPlacementWithAnotherRowForSameSequence() {
+		var window = new MassWindow(499, 501);
+		var grid = new FixedWindowGrid(Map.of(window, new ArrayList<>(
+				List.of(new Scan(1, 0, 100), new Scan(2, 0, 300)))));
+		var blocked = row("TARGET", 500, 100, 95, 105);
+		var feasible = row("TARGET", 500, 300, 295, 305);
+		var trap = row("TRAP", 500, 140, 135, 145);
+		var options = new BootstrapOptions(null, 1, 1, 0.5, 1, Path.of("output"), 0.0);
+		var selection = new WindowAwareBootstrapSelection(options, List.of(blocked, feasible, trap), grid, 0);
+		boolean replaced = false;
+		for (int seed = 1; seed <= 12; seed++) {
+			var result = selection.select(seed);
+			assertEquals(Status.COMPLETE, result.status());
+			assertEquals(feasible, result.targets().get(0).row());
+			replaced |= (int) result.diagnostics().get("assignmentAttempts") > 1;
+		}
+		assertTrue(replaced);
+		var impossible = new WindowAwareBootstrapSelection(options, List.of(blocked, trap), grid, 0);
+		assertEquals(Status.TARGET_SEARCH_LIMIT_REACHED, impossible.select(1).status());
+	}
+
+	@Test
+	public void reconsidersPlacementWhenConflictingTargetIsRemoved() {
+		var window = new MassWindow(499, 501);
+		var grid = new FixedWindowGrid(Map.of(window, new ArrayList<>(
+				List.of(new Scan(1, 0, 100), new Scan(2, 0, 200), new Scan(3, 0, 400)))));
+		var early = row("EARLY", 500, 100, Double.NaN, Double.NaN);
+		var blocker = row("BLOCKER", 500, 200, Double.NaN, Double.NaN);
+		var late = row("LATE", 500, 400, Double.NaN, Double.NaN);
+		var rows = List.of(early, blocker, late, row("TRAP1", 500, 240, 235, 245),
+				row("TRAP2", 500, 245, 240, 250));
+		var options = new BootstrapOptions(null, 1, 2, 0.5, 1, Path.of("output"), 0.0);
+		// Seed one initially draws BLOCKER and LATE. Only BLOCKER overlaps the traps.
+		var result = new WindowAwareBootstrapSelection(options, rows, grid, 0).select(1);
+		assertEquals(Status.COMPLETE, result.status());
+		assertTrue((int) result.diagnostics().get("assignmentAttempts") > 1);
+		assertEquals(Set.of(new Target(early, window), new Target(late, window)), Set.copyOf(result.targets()));
+	}
+
+	@Test
 	public void reassignsSharedSequenceAndDistinguishesLimits() {
 		var first = new Target(row("FIRST", 500.4, 100, 95, 105), new MassWindow(499, 501));
 		var second = new Target(row("SECOND", 500.6, 200, 195, 205), new MassWindow(500, 502));
@@ -181,18 +221,50 @@ public class FixedWindowBootstrapTest {
 	}
 
 	// Generated fixture with two intersecting mass windows, shared schedules and two acquisition fractions.
+	@Test
+	public void sharesScorerRangeAcrossExactFractionWindows() throws Exception {
+		var first = new MassWindow(499.4769592285156, 501.4773864746094);
+		var second = new MassWindow(499.4773864746094, 501.47784423828125);
+		Path root = temporary.newFolder().toPath();
+		Path input = root.resolve("source.dia");
+		writeAcquisition(input, first, second);
+		var source = new EncyclopeDIAFile();
+		try {
+			source.openFile(input.toFile());
+			var grid = FixedWindowGrid.read(source);
+			var targets = List.of(new Target(row("FIRST", 500, 83, 81, 85), first),
+					new Target(row("SECOND", 500, 207, 205, 210), second));
+			Path mask = root.resolve("mask.dia");
+			var stats = WindowAwareBootstrapRun.writeMask(source, grid, targets, "source.dia", mask);
+			assertEquals(2, stats.scans().size());
+			assertEquals(1, stats.ranges().size());
+			assertEquals(Set.of(0), stats.scans().get(first).stream().map(Scan::fraction).collect(java.util.stream.Collectors.toSet()));
+			assertEquals(Set.of(1), stats.scans().get(second).stream().map(Scan::fraction).collect(java.util.stream.Collectors.toSet()));
+			Map<String, Object> summary = new HashMap<>();
+			WindowAwareBootstrapRun.verifyMask(mask, stats, grid, targets, summary);
+			assertEquals(11, summary.get("stripe.1.midpointQueryMs2"));
+			assertEquals(true, summary.get("scoringReady"));
+		} finally {
+			source.close();
+		}
+	}
+
 	private static void writeAcquisition(Path output, MassWindow first, MassWindow second) throws Exception {
 		var dia = new EncyclopeDIAFile();
 		try {
 			dia.openFile();
-			dia.setRanges(new HashMap<>(Map.of(new Range(first.lower(), first.upper()), new WindowData(1, 5),
-					new Range(second.lower(), second.upper()), new WindowData(1, 6))));
+			var ranges = new HashMap<Range, WindowData>();
+			Range firstRange = new Range(first.lower(), first.upper());
+			Range secondRange = new Range(second.lower(), second.upper());
+			ranges.put(firstRange, new WindowData(1, 5));
+			boolean shared = ranges.putIfAbsent(secondRange, new WindowData(1, 6)) != null;
+			dia.setRanges(ranges);
 			ArrayList<FragmentScan> scans = new ArrayList<>();
 			for (int i = 0; i < 5; i++) {
-				scans.add(fragment(i + 1, i % 2, 81 + i, first));
+				scans.add(fragment(i + 1, shared ? 0 : i % 2, 81 + i, first));
 			}
 			for (int i = 0; i < 6; i++) {
-				scans.add(fragment(i + 10, i % 2, 205 + i, second));
+				scans.add(fragment(i + 10, shared ? 1 : i % 2, 205 + i, second));
 			}
 			dia.addStripe(scans);
 			dia.saveAsFile(output.toFile());

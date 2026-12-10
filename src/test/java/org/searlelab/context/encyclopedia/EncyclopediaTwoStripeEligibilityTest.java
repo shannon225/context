@@ -45,7 +45,12 @@ public class EncyclopediaTwoStripeEligibilityTest {
 
 	@Test
 	public void advancesAfterNonpositiveDutyCycle() throws Exception {
-		assertOnlySecondStripeScored(score(10, 0));
+		// SQLite stores NaN as NULL and the ranges table requires a value.
+		assertFalse(EncyclopediaTwo.validDutyCycle(Float.NaN));
+		for (float duty : new float[]{0, -1, Float.POSITIVE_INFINITY}) {
+			assertFalse(EncyclopediaTwo.validDutyCycle(duty));
+			assertOnlySecondStripeScored(score(10, duty));
+		}
 	}
 
 	@Test
