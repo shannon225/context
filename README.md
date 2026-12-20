@@ -56,8 +56,10 @@ bundled; Context preserves each platform's native metadata in the executable jar
 Windows ARM and Linux ARM do not have bundled native prediction libraries. These
 architecture requirements apply to raw Context prediction; direct mProphet feature
 input does not load the predictor. Platform CI exercises the packaged artifact on
-Windows x86_64, Linux x86_64, and macOS ARM; a configured CI job is not evidence of a
-passing run until its results are available.
+Windows x86_64, Linux x86_64, and Apple Silicon macOS (`macos-15`). The macOS job
+uses ARM64 Java for prediction and Rosetta for the bundled Intel Percolator
+binary. On an Intel Mac, use the Linux container for raw prediction. CI does
+not test native Intel macOS.
 
 On an Intel Mac, install Docker with Linux-container support, then run:
 
