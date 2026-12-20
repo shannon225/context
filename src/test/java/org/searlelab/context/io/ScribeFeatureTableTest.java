@@ -36,7 +36,7 @@ public class ScribeFeatureTableTest {
                 ContextFeatureScorer.readFeatures(table(row));
                 fail("Should reject " + row);
             } catch (IOException expected) {
-                assertTrue(expected.getMessage().contains("row 2"));
+                assertTrue(expected.getMessage().contains("row2"));
             }
         }
     }
@@ -73,7 +73,7 @@ public class ScribeFeatureTableTest {
             fail("Missing runtime should fail");
         } catch (IOException expected) {
             assertTrue(expected.getMessage().contains("JavaPot"));
-            assertTrue(expected.getMessage().contains("no uncalibrated fallback"));
+            assertTrue(expected.getMessage().contains("No uncalibrated fallback"));
         }
     }
 
