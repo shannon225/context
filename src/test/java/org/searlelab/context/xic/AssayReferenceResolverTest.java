@@ -25,6 +25,28 @@ public class AssayReferenceResolverTest {
             assertTrue(error.getMessage().contains("absent from both"));
         }
     }
+    @Test public void shuffledEntrapmentsGetAPlaceholderOnlyWhenAllowed() throws Exception {
+        var p = SearchParameterParser.getDefaultParametersObject();
+        var fasta = temp.newFile("proteins.fasta");
+        Files.writeString(fasta.toPath(), ">protein\nMPEPTIDEKAREALTRAPK\n");
+        var source = List.of(new LibraryPrecursorMetadata("LIBRARYK", (byte) 2, List.of("source")));
+        var identities = new AssayIdentityResolver(source, p.getAAConstants());
+        var shuffled = new IsolationWindow("KEDITPEP", 500, (byte) 2, 100, 102, true);
+        var fastaTrap = new IsolationWindow("REALTRAPK", 520, (byte) 2, 100, 102, true);
+        var libraryRow = new IsolationWindow("LIBRARYK", 510, (byte) 2, 100, 102, true);
+        var target = new IsolationWindow("NOTHERE", 530, (byte) 2, 100, 102, false);
+
+        var allowed = AssayReferenceResolver.missingMetadata(List.of(libraryRow, shuffled, fastaTrap), source,
+                identities, fasta, p, true);
+        assertEquals(2, allowed.size());
+        assertEquals(List.of(AssayReferenceResolver.ENTRAPMENT_ACCESSION), allowed.get(0).getAccessions());
+        assertEquals(List.of("protein"), allowed.get(1).getAccessions());
+
+        assertThrows(java.io.IOException.class, () -> AssayReferenceResolver.missingMetadata(
+                List.of(shuffled), source, identities, fasta, p, false));
+        assertThrows(java.io.IOException.class, () -> AssayReferenceResolver.missingMetadata(
+                List.of(target), source, identities, fasta, p, true));
+    }
     @Test public void resolvesRealFastaAccessionsAndPreservesChargeIdentity() throws Exception {
         var p = SearchParameterParser.getDefaultParametersObject();
         var fasta = temp.newFile("proteins.fasta");

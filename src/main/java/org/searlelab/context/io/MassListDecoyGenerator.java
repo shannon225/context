@@ -150,11 +150,18 @@ public class MassListDecoyGenerator {
 
 		String fileName = massList.getName();
 
-		if (!fileName.endsWith(ASSAY_TXT_SUFFIX)) {
-			throw new IllegalArgumentException(
-					"Error with assay. Check to ensure assay file is real, and ends in .txt");
+		if (fileName.endsWith(ASSAY_TXT_SUFFIX)) {
+			return fileName.substring(0, fileName.length() - ASSAY_TXT_SUFFIX.length());
 		}
-		return fileName.substring(0, fileName.length() - ASSAY_TXT_SUFFIX.length());
+		// Any other .csv/.tsv/.txt assay (e.g. assay.csv) is named by its base name.
+		String lower = fileName.toLowerCase(java.util.Locale.ROOT);
+		for (String extension : new String[] { ".csv", ".tsv", ".txt" }) {
+			if (lower.endsWith(extension) && fileName.length() > extension.length()) {
+				return fileName.substring(0, fileName.length() - extension.length());
+			}
+		}
+		throw new IllegalArgumentException(
+				"Error with assay. Check to ensure assay file is real, and ends in .csv, .tsv or .txt: " + fileName);
 	}
 
 	private static void printHelp() {

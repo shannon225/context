@@ -96,6 +96,43 @@ final class AssaySchedulePairMatcher {
 		return List.copyOf(inputs);
 	}
 
+	/** Seed value used for inputs found without a maskedN annotation. */
+	static final int NO_SEED = -1;
+
+	/**
+	 * Pairs one assay with every {@code .dia} file directly inside the folder, sorted by name. The
+	 * maskedN annotation is not required.
+	 */
+	static List<AssayScheduleInputPair> findInputsForSingleAssay(File folder, File assay) {
+		if (folder == null || !folder.isDirectory() || !folder.canRead()) {
+			throw new IllegalArgumentException("DIA folder is not a readable directory: "
+					+ (folder == null ? "null" : folder.getAbsolutePath()));
+		}
+		if (assay == null || !assay.isFile() || !assay.canRead()) {
+			throw new IllegalArgumentException("Assay is not a readable file: "
+					+ (assay == null ? "null" : assay.getAbsolutePath()));
+		}
+		File[] folderContents = folder.listFiles();
+		if (folderContents == null) {
+			throw new IllegalArgumentException("Could not list files in: " + folder.getAbsolutePath());
+		}
+		List<File> diaFiles = new ArrayList<>();
+		for (File file : folderContents) {
+			if (file.isFile() && file.getName().toLowerCase(Locale.ROOT).endsWith(".dia")) {
+				diaFiles.add(file);
+			}
+		}
+		if (diaFiles.isEmpty()) {
+			throw new IllegalArgumentException("No .dia files were found in: " + folder.getAbsolutePath());
+		}
+		diaFiles.sort(java.util.Comparator.comparing(File::getName));
+		List<AssayScheduleInputPair> inputs = new ArrayList<>();
+		for (File dia : diaFiles) {
+			inputs.add(new AssayScheduleInputPair(NO_SEED, dia, assay));
+		}
+		return List.copyOf(inputs);
+	}
+
 	private static void validateInputs(File folder, String inputPrefix, int startSeed, int endSeed) {
 		if (folder == null || !folder.isDirectory() || !folder.canRead()) {
 			throw new IllegalArgumentException("DIA folder is not a readable directory: "

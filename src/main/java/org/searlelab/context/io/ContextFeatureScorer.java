@@ -46,18 +46,48 @@ public class ContextFeatureScorer {
 	/**
 	 * {@code predictionStore} null means the default {@code prediction-cache} folder beside the run outputs.
 	 * {@code clearStaleStoreLock} clears a prediction store write lock left by an interrupted run.
+	 * {@code allowShuffledEntrapments} injects shuffled entrapment peptides (decoy-flagged assay rows that are in
+	 * neither the library nor the FASTA) into the search under the placeholder accession ENTRAPMENT; by default
+	 * such assays are rejected.
+	 * {@code generateShuffledDecoys} (default true) adds shuffled entrapment decoys to an assay that has none; false
+	 * searches the assay as given (targets only, no entrapments).
+	 * {@code useLibraryParameters} takes the instrument and mass tolerances recorded in the library (default true);
+	 * {@code searchOverrides} (EncyclopeDIA keys such as {@code -ftol}) are applied last.
 	 */
 	public record Options(int predictionNce, byte predictionDefaultCharge, boolean adjustNceForDia,
-			boolean candidateDiagnostics, boolean allowLegacyFeatures, File predictionStore, boolean clearStaleStoreLock) {
+			boolean candidateDiagnostics, boolean allowLegacyFeatures, File predictionStore, boolean clearStaleStoreLock,
+				boolean allowShuffledEntrapments, boolean useLibraryParameters, Map<String, String> searchOverrides,
+				boolean generateShuffledDecoys) {
 		public Options {
 			if (predictionNce <= 0 || predictionDefaultCharge <= 0) {
 				throw new IllegalArgumentException("Prediction NCE and default charge must be positive");
 			}
+			searchOverrides = searchOverrides == null ? Map.of() : Map.copyOf(searchOverrides);
+		}
+
+		public Options(int predictionNce, byte predictionDefaultCharge, boolean adjustNceForDia,
+				boolean candidateDiagnostics, boolean allowLegacyFeatures, File predictionStore, boolean clearStaleStoreLock,
+				boolean allowShuffledEntrapments, boolean useLibraryParameters, Map<String, String> searchOverrides) {
+			this(predictionNce, predictionDefaultCharge, adjustNceForDia, candidateDiagnostics, allowLegacyFeatures,
+					predictionStore, clearStaleStoreLock, allowShuffledEntrapments, useLibraryParameters, searchOverrides, true);
+		}
+
+		public Options(int predictionNce, byte predictionDefaultCharge, boolean adjustNceForDia,
+				boolean candidateDiagnostics, boolean allowLegacyFeatures, File predictionStore, boolean clearStaleStoreLock,
+				boolean allowShuffledEntrapments) {
+			this(predictionNce, predictionDefaultCharge, adjustNceForDia, candidateDiagnostics, allowLegacyFeatures,
+					predictionStore, clearStaleStoreLock, allowShuffledEntrapments, true, Map.of());
+		}
+
+		public Options(int predictionNce, byte predictionDefaultCharge, boolean adjustNceForDia,
+				boolean candidateDiagnostics, boolean allowLegacyFeatures, File predictionStore, boolean clearStaleStoreLock) {
+			this(predictionNce, predictionDefaultCharge, adjustNceForDia, candidateDiagnostics, allowLegacyFeatures,
+					predictionStore, clearStaleStoreLock, false);
 		}
 
 		public Options(int predictionNce, byte predictionDefaultCharge, boolean adjustNceForDia,
 				boolean candidateDiagnostics, boolean allowLegacyFeatures) {
-			this(predictionNce, predictionDefaultCharge, adjustNceForDia, candidateDiagnostics, allowLegacyFeatures, null, false);
+			this(predictionNce, predictionDefaultCharge, adjustNceForDia, candidateDiagnostics, allowLegacyFeatures, null, false, false);
 		}
 
 		public static Options defaults() { return new Options(27, (byte)2, true, false, false); }
@@ -101,7 +131,9 @@ public class ContextFeatureScorer {
 
 	private static final java.util.Set<String> POSITIONAL_OPTIONS = java.util.Set.of("--prediction-nce",
 			"--prediction-default-charge", "--adjust-nce-for-dia", "--candidate-diagnostics", "--allow-legacy-features",
-			"--prediction-store", "--clear-stale-store-lock");
+			"--prediction-store", "--clear-stale-store-lock", "--allow-shuffled-entrapments", "--use-library-parameters",
+			"--shuffled-decoys", "--instrument", "--fragment-tolerance", "--precursor-tolerance", "--library-fragment-tolerance",
+			"--tolerance-units");
 
 	/** Optional scoring flags after the four positional paths; with none, the defaults apply as before. */
 	static Options positionalOptions(String[] flags) {
@@ -139,8 +171,9 @@ public class ContextFeatureScorer {
 		return null;
 	}
 
-	private static File prepareMassList(String massListPath, String baseName, int shuffledSeed) throws IOException {
+	private static File prepareMassList(String massListPath, String baseName, int shuffledSeed, boolean generateShuffledDecoys) throws IOException {
 		File inputMassList = new File(massListPath);
+		if (!generateShuffledDecoys) return inputMassList;
 
 		File outputPrefix = new File(baseName).getAbsoluteFile();
 		File outputDirectory = outputPrefix.getParentFile();
@@ -190,12 +223,20 @@ public class ContextFeatureScorer {
 			String baseName, String massListPath, int shuffledSeed, Options options)
 					throws IOException, SQLException, DataFormatException, InterruptedException {
 
-		File effectiveMassList = prepareMassList(massListPath, baseName, shuffledSeed);
+		File effectiveMassList = prepareMassList(massListPath, baseName, shuffledSeed, options.generateShuffledDecoys());
 
 		// Set up the variables to run an Encyclopedia job
-		SearchParameters params = SearchParameterParser.getDefaultParametersObject();
-		LibraryScoringFactory scoringForLibrary = new ContextEncyclopediaScoringFactory(params);
-		LibraryInterface interfaceForLibrary = BlibToLibraryConverter.getFile(library, fasta, params);
+		SearchParameters openingParameters = SearchParameterParser.getDefaultParametersObject();
+		LibraryInterface interfaceForLibrary = BlibToLibraryConverter.getFile(library, fasta, openingParameters);
+		SearchParameters params;
+		LibraryScoringFactory scoringForLibrary;
+		try {
+			params = SearchToleranceSettings.resolve(interfaceForLibrary, options.useLibraryParameters(), options.searchOverrides());
+			scoringForLibrary = new ContextEncyclopediaScoringFactory(params);
+		} catch (IOException | SQLException | RuntimeException e) {
+			if (interfaceForLibrary instanceof LibraryFile) ((LibraryFile) interfaceForLibrary).close();
+			throw e;
+		}
 		try {
 
 		File outputPrefix = new File(baseName);
@@ -235,7 +276,7 @@ public class ContextFeatureScorer {
 				var assayWindows = IsolationWindowReader.parseMassList(effectiveMassList.getAbsolutePath());
 				var tracker = new AssayCandidateTracker(assayWindows, params, identities);
 				var fastaMetadata = org.searlelab.context.xic.AssayReferenceResolver.missingMetadata(assayWindows, sourceMetadata,
-						identities, fasta, params);
+						identities, fasta, params, options.allowShuffledEntrapments());
 				ContextWorkingLibraryPreparer.Settings predictionSettings = new ContextWorkingLibraryPreparer.Settings(
 						options.predictionNce(), options.predictionDefaultCharge(), options.adjustNceForDia());
 				File storeDirectory = predictionStoreDirectory(baseName, options);

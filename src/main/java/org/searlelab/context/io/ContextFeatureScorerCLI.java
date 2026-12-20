@@ -16,7 +16,8 @@ public class ContextFeatureScorerCLI {
 	private static final Set<String> ALLOWED_ARGUMENTS = Set.of("--library", "--fasta", "--dia-folder", "--start-seed",
 			"--end-seed", "--input-prefix", "--prediction-nce", "--prediction-default-charge",
 			"--adjust-nce-for-dia", "--candidate-diagnostics", "--allow-legacy-features", "--prediction-store",
-			"--clear-stale-store-lock");
+			"--clear-stale-store-lock", "--assay", "--output-dir", "--allow-shuffled-entrapments", "--shuffled-decoys", "--use-library-parameters", "--instrument",
+			"--fragment-tolerance", "--precursor-tolerance", "--library-fragment-tolerance", "--tolerance-units");
 
 	public static void main(String[] args) {
 
@@ -34,6 +35,17 @@ public class ContextFeatureScorerCLI {
 
 			File diaFolder = requireReadableDirectory("DIA folder", requireArgument(arguments, "--dia-folder"));
 
+			File singleAssay = null;
+			if (arguments.containsKey("--assay")) {
+				for (String conflicting : new String[] { "--start-seed", "--end-seed", "--input-prefix" }) {
+					if (arguments.containsKey(conflicting)) {
+						throw new IllegalArgumentException("--assay cannot be combined with " + conflicting
+								+ " (maskedN seed pairing).");
+					}
+				}
+				singleAssay = requireReadableFile("Assay", arguments.get("--assay"));
+			}
+
 			int startSeed = parseNonNegativeInteger(arguments.getOrDefault("--start-seed", Integer.toString(DEFAULT_START_SEED)), "--start-seed");
 
 			int endSeed = parseNonNegativeInteger(arguments.getOrDefault("--end-seed", Integer.toString(DEFAULT_END_SEED)), "--end-seed");
@@ -48,19 +60,33 @@ public class ContextFeatureScorerCLI {
 				throw new IllegalArgumentException("--end-seed must be greater than or equal to --start-seed.");
 			}
 
-			List<AssayScheduleInputPair> inputs = AssaySchedulePairMatcher.findInputPairs(diaFolder, inputPrefix,
-					startSeed, endSeed);
+			File outputDirectory = null;
+			if (arguments.containsKey("--output-dir")) {
+				outputDirectory = new File(arguments.get("--output-dir")).getAbsoluteFile();
+				if (!outputDirectory.isDirectory() && !outputDirectory.mkdirs()) {
+					throw new IllegalArgumentException("Could not create --output-dir: " + outputDirectory);
+				}
+			}
 
-			System.out.println("Found " + inputs.size() + " DIA/mass-list pairs covering seeds " + startSeed + " through " + endSeed + ".");
+			List<AssayScheduleInputPair> inputs;
+			if (singleAssay != null) {
+				inputs = AssaySchedulePairMatcher.findInputsForSingleAssay(diaFolder, singleAssay);
+				System.out.println("Found " + inputs.size() + " .dia files to score against assay " + singleAssay.getName() + ".");
+			} else {
+				inputs = AssaySchedulePairMatcher.findInputPairs(diaFolder, inputPrefix, startSeed, endSeed);
+				System.out.println("Found " + inputs.size() + " DIA/mass-list pairs covering seeds " + startSeed + " through " + endSeed + ".");
+			}
 
 			int completed = 0;
 			List<String> failures = new ArrayList<>();
 
 			for (AssayScheduleInputPair input : inputs) {
 				System.out.println();
-				System.out.println("Processing seed " + input.seed() + ": " + input.acquisitionFile().getName());
+				String label = input.seed() == AssaySchedulePairMatcher.NO_SEED ? "file" : "seed " + input.seed();
+				System.out.println("Processing " + label + ": " + input.acquisitionFile().getName());
 
-				String baseName = RawFiles.baseName(input.acquisitionFile());
+				String baseName = outputDirectory == null ? RawFiles.baseName(input.acquisitionFile())
+						: new File(outputDirectory, new File(RawFiles.baseName(input.acquisitionFile())).getName()).getAbsolutePath();
 
 				try {
 					int featureCount = ContextFeatureScorer.scoreFeaturesForContext(library, input.acquisitionFile(),
@@ -68,14 +94,14 @@ public class ContextFeatureScorerCLI {
 
 					completed++;
 
-					System.out.println("Finished seed " + input.seed() + ": " + featureCount
+					System.out.println("Finished " + label + ": " + featureCount
 							+ " features were scored and partitioned.");
 
 				} catch (Exception e) {
-					failures.add("Seed " + input.seed() + " (" + input.acquisitionFile().getName() + "): "
+					failures.add(label + " (" + input.acquisitionFile().getName() + "): "
 							+ e.getMessage());
 
-					System.err.println("Feature scoring failed for seed " + input.seed() + ".");
+					System.err.println("Feature scoring failed for " + label + ".");
 
 					e.printStackTrace();
 				}
@@ -204,7 +230,45 @@ public class ContextFeatureScorerCLI {
 				parseBoolean(arguments.getOrDefault("--candidate-diagnostics", "false"), "--candidate-diagnostics"),
 				parseBoolean(arguments.getOrDefault("--allow-legacy-features", "false"), "--allow-legacy-features"),
 				predictionStore(arguments.get("--prediction-store")),
-				parseBoolean(arguments.getOrDefault("--clear-stale-store-lock", "false"), "--clear-stale-store-lock"));
+				parseBoolean(arguments.getOrDefault("--clear-stale-store-lock", "false"), "--clear-stale-store-lock"),
+				parseBoolean(arguments.getOrDefault("--allow-shuffled-entrapments", "false"), "--allow-shuffled-entrapments"),
+				parseBoolean(arguments.getOrDefault("--use-library-parameters", "true"), "--use-library-parameters"),
+				searchOverrides(arguments),
+				parseBoolean(arguments.getOrDefault("--shuffled-decoys", "true"), "--shuffled-decoys"));
+	}
+
+	/** Explicit instrument and tolerance flags as EncyclopeDIA parameters; these win over the library's values. */
+	static Map<String, String> searchOverrides(Map<String, String> arguments) {
+		Map<String, String> overrides = new HashMap<>();
+		String instrument = arguments.get("--instrument");
+		if (instrument != null) {
+			if (!instrument.matches("(?i)(Orbitrap|Iontrap|Qtof|TimsTOF|Astral)/(Orbitrap|Iontrap|Qtof|TimsTOF|Astral)")) {
+				throw new IllegalArgumentException("--instrument must look like Orbitrap/Orbitrap or Iontrap/Iontrap, but found: " + instrument);
+			}
+			overrides.put("-instrument", instrument);
+		}
+		putTolerance(arguments, overrides, "--fragment-tolerance", "-ftol");
+		putTolerance(arguments, overrides, "--precursor-tolerance", "-ptol");
+		putTolerance(arguments, overrides, "--library-fragment-tolerance", "-lftol");
+		String units = arguments.get("--tolerance-units");
+		if (units != null) {
+			String normalized = units.equalsIgnoreCase("ppm") ? "ppm" : units.equalsIgnoreCase("amu") ? "AMU" : null;
+			if (normalized == null) throw new IllegalArgumentException("--tolerance-units must be ppm or amu, but found: " + units);
+			for (String key : new String[] { "-ftolunits", "-ptolunits", "-lftolunits" }) overrides.put(key, normalized);
+		}
+		return overrides;
+	}
+
+	private static void putTolerance(Map<String, String> arguments, Map<String, String> overrides, String flag, String key) {
+		String value = arguments.get(flag);
+		if (value == null) return;
+		try {
+			double parsed = Double.parseDouble(value);
+			if (!(parsed > 0) || Double.isInfinite(parsed)) throw new NumberFormatException();
+		} catch (NumberFormatException e) {
+			throw new IllegalArgumentException(flag + " must be a positive number, but found: " + value);
+		}
+		overrides.put(key, value);
 	}
 
 	/** Null keeps the default prediction-cache folder beside the run outputs. */
@@ -240,7 +304,8 @@ public class ContextFeatureScorerCLI {
 				+ "[--input-prefix <literal>] [--prediction-nce <integer>] "
 				+ "[--prediction-default-charge <integer>] [--adjust-nce-for-dia <true|false>] "
 				+ "[--candidate-diagnostics <true|false>] [--allow-legacy-features <true|false>] "
-				+ "[--prediction-store <folder>] [--clear-stale-store-lock <true|false>]");
+				+ "[--prediction-store <folder>] [--clear-stale-store-lock <true|false>] "
+					+ "[--assay <assay.csv|.txt> [--output-dir <folder>]]");
 		System.out.println();
 		System.out.println("Required:");
 		System.out.println("  --library      Spectral library used for scoring.");
@@ -262,7 +327,18 @@ public class ContextFeatureScorerCLI {
 		System.out.println("  --clear-stale-store-lock Clear a prediction store lock left by an interrupted run; default: false.");
 		System.out.println("                   Use only when no other Context run is using that store.");
 		System.out.println();
-		System.out.println("Expected filename pairs:");
+		System.out.println("  --assay        Score every .dia in --dia-folder against this one assay (no maskedN naming needed);");
+		System.out.println("                   cannot be combined with --start-seed/--end-seed/--input-prefix.");
+		System.out.println("  --shuffled-decoys <true|false> Add shuffled entrapment decoys to an assay that has none (default true); false searches targets only");
+		System.out.println("  --allow-shuffled-entrapments Inject shuffled entrapment peptides (decoy-flagged assay rows in neither the library nor FASTA) into the search");
+		System.out.println("                   (placeholder accession ENTRAPMENT); default: false, which rejects such assays.");
+		System.out.println("  --use-library-parameters Take the instrument and mass tolerances recorded in the library; default: true.");
+		System.out.println("  --instrument <Orbitrap/Orbitrap|Iontrap/Iontrap|...> Instrument; overrides the library value.");
+		System.out.println("  --fragment-tolerance, --precursor-tolerance, --library-fragment-tolerance <number> Tolerances; override the");
+		System.out.println("                   library values. --tolerance-units <ppm|amu> sets their units (e.g. 0.4 with amu for an ion trap).");
+		System.out.println("  --output-dir   Write feature files here instead of beside each DIA file.");
+		System.out.println();
+		System.out.println("Expected filename pairs (without --assay):");
 		System.out.println("  example_masked1_assay.dia");
 		System.out.println("  example_masked1_assay.txt");
 		System.out.println("  Custom example: --input-prefix _bootstrap matches example_bootstrap1_assay.dia/.txt");

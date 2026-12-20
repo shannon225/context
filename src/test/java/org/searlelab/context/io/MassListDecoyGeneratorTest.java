@@ -33,6 +33,20 @@ public class MassListDecoyGeneratorTest {
 	}
 
 	@Test
+	public void generatesDecoysForCsvAssayNotNamedWithAssaySuffix() throws IOException {
+		File csv = write("assay.csv",
+				"Compound,Formula,Adduct,m/z,z,RT Time (min),Window (min)",
+				"AHSQDENK,,(no adduct),464.7095878086647,2,13.984958,5.0",
+				"LPFPIIDDK,,(no adduct),521.7899,2,25.0,5.0");
+		File out = folder.newFolder("generated");
+
+		File generated = MassListDecoyGenerator.checkIfDecoysArePresent(csv, out, 0);
+
+		assertEquals("assay_td_assay.txt", generated.getName());
+		assertTrue(MassListDecoyGenerator.hasDecoys(generated.getAbsolutePath()));
+	}
+
+	@Test
 	public void addsOneDecoyPerTarget() throws IOException {
 		ArrayList<IsolationWindow> windows = MassListDecoyGenerator.addShuffledDecoysToAssay(targetsOnly().getAbsolutePath(), 0);
 

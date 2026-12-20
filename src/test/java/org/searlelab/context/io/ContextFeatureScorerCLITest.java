@@ -17,6 +17,45 @@ public class ContextFeatureScorerCLITest {
 	@Rule public TemporaryFolder temporaryFolder = new TemporaryFolder();
 
 	@Test
+	public void libraryParametersAreTheDefaultAndExplicitFlagsOverrideThem() {
+		ContextFeatureScorer.Options defaults = ContextFeatureScorerCLI.scoringOptions(Map.of());
+		assertTrue(defaults.useLibraryParameters());
+		assertTrue(defaults.searchOverrides().isEmpty());
+
+		ContextFeatureScorer.Options explicit = ContextFeatureScorerCLI.scoringOptions(ContextFeatureScorerCLI.parseArguments(
+				new String[] { "--use-library-parameters", "false", "--instrument", "Iontrap/Iontrap",
+						"--fragment-tolerance", "0.4", "--precursor-tolerance", "0.7", "--tolerance-units", "amu" }));
+		assertFalse(explicit.useLibraryParameters());
+		assertEquals("Iontrap/Iontrap", explicit.searchOverrides().get("-instrument"));
+		assertEquals("0.4", explicit.searchOverrides().get("-ftol"));
+		assertEquals("0.7", explicit.searchOverrides().get("-ptol"));
+		assertEquals("AMU", explicit.searchOverrides().get("-ftolunits"));
+		assertFalse(explicit.searchOverrides().containsKey("-lftol"));
+	}
+
+	@Test
+	public void rejectsInvalidToleranceOptions() {
+		assertThrows(IllegalArgumentException.class, () -> ContextFeatureScorerCLI.scoringOptions(Map.of("--fragment-tolerance", "-1")));
+		assertThrows(IllegalArgumentException.class, () -> ContextFeatureScorerCLI.scoringOptions(Map.of("--tolerance-units", "da")));
+		assertThrows(IllegalArgumentException.class, () -> ContextFeatureScorerCLI.scoringOptions(Map.of("--instrument", "ion trap")));
+	}
+
+	@Test
+	public void shuffledEntrapmentsAreOptIn() {
+		assertFalse(ContextFeatureScorerCLI.scoringOptions(Map.of()).allowShuffledEntrapments());
+		assertTrue(ContextFeatureScorerCLI.scoringOptions(ContextFeatureScorerCLI.parseArguments(
+				new String[] { "--allow-shuffled-entrapments", "true" })).allowShuffledEntrapments());
+	}
+
+	@Test
+	public void acceptsAssayAndOutputDirArguments() {
+		Map<String, String> arguments = ContextFeatureScorerCLI.parseArguments(
+				new String[] { "--assay", "assay.csv", "--output-dir", "out" });
+		assertEquals("assay.csv", arguments.get("--assay"));
+		assertEquals("out", arguments.get("--output-dir"));
+	}
+
+	@Test
 	public void parsesCustomInputPrefix() {
 		Map<String, String> arguments = ContextFeatureScorerCLI.parseArguments(new String[] { "--library", "test.elib",
 				"--fasta", "test.fasta", "--dia-folder", "inputs", "--input-prefix", "_bootstrap" });

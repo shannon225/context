@@ -17,6 +17,29 @@ public class AssaySchedulePairMatcherTest {
 	public TemporaryFolder folder = new TemporaryFolder();
 
 	@Test
+	public void singleAssayPairsEveryDiaFileWithoutMaskedAnnotation() throws Exception {
+		folder.newFile("b_sample.dia");
+		folder.newFile("a_sample.DIA");
+		folder.newFile("notes.txt");
+		File assay = folder.newFile("assay.csv");
+
+		List<AssayScheduleInputPair> inputs = AssaySchedulePairMatcher.findInputsForSingleAssay(folder.getRoot(), assay);
+
+		assertEquals(2, inputs.size());
+		assertEquals("a_sample.DIA", inputs.get(0).acquisitionFile().getName());
+		assertEquals("b_sample.dia", inputs.get(1).acquisitionFile().getName());
+		assertEquals(assay, inputs.get(0).assayScheduleFile());
+		assertEquals(AssaySchedulePairMatcher.NO_SEED, inputs.get(0).seed());
+	}
+
+	@Test
+	public void singleAssayRejectsFolderWithoutDiaFiles() throws Exception {
+		File assay = folder.newFile("assay.csv");
+		assertThrows(IllegalArgumentException.class,
+				() -> AssaySchedulePairMatcher.findInputsForSingleAssay(folder.getRoot(), assay));
+	}
+
+	@Test
 	public void findsDefaultPairsInSeedOrder() throws Exception {
 		createPair("sample_masked2_assay");
 		createPair("sample_masked1_assay");

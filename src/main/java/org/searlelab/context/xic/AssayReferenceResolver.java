@@ -16,9 +16,23 @@ import edu.washington.gs.maccoss.encyclopedia.utils.massspec.PeptideUtils;
 public final class AssayReferenceResolver {
     private AssayReferenceResolver() {}
 
+    /** Accession given to shuffled entrapment peptides that exist in neither the library nor the FASTA. */
+    public static final String ENTRAPMENT_ACCESSION = "ENTRAPMENT";
+
     public static List<LibraryPrecursorMetadata> missingMetadata(List<IsolationWindow> assays,
             List<LibraryPrecursorMetadata> source, AssayIdentityResolver identities,
             File fasta, SearchParameters parameters) throws IOException {
+        return missingMetadata(assays, source, identities, fasta, parameters, false);
+    }
+
+    /**
+     * @param shuffledEntrapments when true, a decoy-flagged row found in neither the library nor the FASTA (a
+     *        shuffled entrapment) is given {@link #ENTRAPMENT_ACCESSION} so it is predicted and searched; target
+     *        rows still fail. When false every row must have a real reference.
+     */
+    public static List<LibraryPrecursorMetadata> missingMetadata(List<IsolationWindow> assays,
+            List<LibraryPrecursorMetadata> source, AssayIdentityResolver identities,
+            File fasta, SearchParameters parameters, boolean shuffledEntrapments) throws IOException {
         var known = new HashSet<String>();
         for (var precursor : source) known.add(identities.resolve(precursor.getPeptideModSeq(),
                 precursor.getPrecursorCharge()) + "|" + precursor.getPrecursorCharge());
@@ -41,6 +55,7 @@ public final class AssayReferenceResolver {
                 if (protein.getSequence().contains(peptide) && protein.getAccession() != null
                         && !protein.getAccession().isBlank()) accessions.add(protein.getAccession());
             }
+            if (accessions.isEmpty() && shuffledEntrapments && assay.isDecoy()) accessions.add(ENTRAPMENT_ACCESSION);
             if (accessions.isEmpty()) throw new IOException("Assay row " + (i + 1) + " (" + assay.getCompound()
                     + ", charge " + assay.getCharge() + ") is absent from both the source library and supplied FASTA; "
                     + "cannot assign a reference without inventing protein annotations.");

@@ -296,6 +296,24 @@ java -jar context.jar features-folder \
   --start-seed 1 --end-seed 10
 ```
 
+### Single-assay mode and known limitations
+
+`--assay <assay.csv|.txt>` scores every `.dia` in `--dia-folder` against one assay, with no `_maskedN`
+naming (it cannot be combined with `--start-seed`, `--end-seed` or `--input-prefix`); `--output-dir`
+writes the feature files to a separate folder. An assay without decoys gets shuffled entrapment decoys
+added, and by default every assay row, decoys included, must be in the source library or the FASTA.
+`--allow-shuffled-entrapments true` searches such an assay anyway: decoy-flagged rows that are in neither
+are not tracked as assay targets and are left out of `*_assay.detections.tsv`.
+
+Known limitations:
+
+- `ContextFeatureScorerSharedLibraryLiveTest` is `@Ignore`d. Its fixture assay
+  (`IL2A_GPFDIA_0combined_masked0_assay.txt`) has a shuffled decoy row (`IITTDLAHHVQGK`, charge 3) that is
+  in neither the library nor the FASTA, so the strict-source rule rejects it. The test failed the same way
+  before the single-assay changes. Fix the fixture, or run the test with the opt-in, to re-enable it.
+- The `--allow-shuffled-entrapments` option is recorded in the feature-cache identity only when it is on.
+  Its identity token is still `synthetic-entrapments`, which keeps caches written before the rename valid.
+
 The defaults Ariana selected are `--prediction-nce 27`, `--prediction-default-charge 2`, and
 `--adjust-nce-for-dia true`. The charge setting is the NCE reference charge; each prediction
 request still uses the source precursor's actual charge. Use `--candidate-diagnostics true` to

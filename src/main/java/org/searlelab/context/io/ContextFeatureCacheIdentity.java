@@ -98,7 +98,8 @@ final class ContextFeatureCacheIdentity {
 		update(digest, "Context-matched-decoys-v1|assay-full-gradient-scoring-v3|Encyclopedia-6.9.23|JChronologer-1.0.10");
 		update(digest, parameters.toString());
 		update(digest, options.predictionNce() + "|" + options.predictionDefaultCharge() + "|"
-				+ options.adjustNceForDia() + "|" + options.candidateDiagnostics());
+				+ options.adjustNceForDia() + "|" + options.candidateDiagnostics()
+				+ (options.allowShuffledEntrapments() ? "|shuffled-entrapments-searched" : ""));
 		for (File file : new File[] {library, run, fasta, massList}) {
 			update(digest, file.getCanonicalPath());
 			content(digest, file);
