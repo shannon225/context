@@ -10,6 +10,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map.Entry;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -381,6 +382,22 @@ public class EncyclopediaTwo {
 			StripeFileInterface stripefile, Optional<Pair<MProphetResult, TargeteDecoyPSMFilter>> prelimAnalysis,
 			OptionalInt shuffledSeed, Consumer<SearchSelection> selectionConsumer)
 			throws IOException, SQLException, DataFormatException, InterruptedException {
+		return generateFeatureFile(progress, library, job, stripefile, prelimAnalysis, shuffledSeed,
+				selectionConsumer, false);
+	}
+
+	public static PSMConsumer generatePairedFeatureFile(ProgressIndicator progress, LibraryInterface library,
+			EncyclopediaTwoJobData job, StripeFileInterface stripefile, SearchPairSidecar pairs)
+			throws IOException, SQLException, DataFormatException, InterruptedException {
+		return generateFeatureFile(progress, library, job, stripefile, Optional.empty(), OptionalInt.empty(),
+				pairs::record, true);
+	}
+
+	private static PSMConsumer generateFeatureFile(ProgressIndicator progress, LibraryInterface library,
+			EncyclopediaTwoJobData job, StripeFileInterface stripefile,
+			Optional<Pair<MProphetResult, TargeteDecoyPSMFilter>> prelimAnalysis,
+			OptionalInt shuffledSeed, Consumer<SearchSelection> selectionConsumer, boolean reconcileObservations)
+			throws IOException, SQLException, DataFormatException, InterruptedException {
 
 		LibraryScoringFactory taskFactory=job.getTaskFactory();
 		SearchParameters parameters=taskFactory.getParameters();
@@ -412,10 +429,12 @@ public class EncyclopediaTwo {
 		PSMScorer scorer = taskFactory.getLibraryScorer(null);
 		assert(scorer instanceof EncyclopediaTwoScorer);
 		scorer=new EncyclopediaTwoLDAScorer((EncyclopediaTwoScorer)scorer, prelimAnalysis);
+		String[] scoreNames = scorer.getAuxScoreNames(null);
+		ScoredFeatureWinners winners = reconcileObservations ? new ScoredFeatureWinners(stripefile, scoreNames) : null;
 
 		PeptideScoringResultsConsumer writeResultsConsumer;
 		if (taskFactory instanceof EncyclopediaTwoScoringFactory) {
-			writeResultsConsumer=((EncyclopediaTwoScoringFactory)taskFactory).getResultsConsumer(featureFile, scorer.getAuxScoreNames(null), new LinkedBlockingQueue<AbstractScoringResult>(), stripefile, library);
+			writeResultsConsumer=((EncyclopediaTwoScoringFactory)taskFactory).getResultsConsumer(featureFile, scoreNames, new LinkedBlockingQueue<AbstractScoringResult>(), stripefile, library);
 		} else {
 			writeResultsConsumer=taskFactory.getResultsConsumer(featureFile, new LinkedBlockingQueue<AbstractScoringResult>(), stripefile, library);
 		}
@@ -482,7 +501,7 @@ public class EncyclopediaTwo {
 				ThreadFactory threadFactory = new ThreadFactoryBuilder().setNameFormat("STRIPE_" + range.getStart() + "to" + range.getStop() + "-%d").setDaemon(true).build();
 				LinkedBlockingQueue<Runnable> workQueue = new LinkedBlockingQueue<Runnable>();
 				ExecutorService executor = new ThreadPoolExecutor(cores, cores, Long.MAX_VALUE, TimeUnit.NANOSECONDS, workQueue, threadFactory);
-				ArrayList<Future<?>> scoringTasks = new ArrayList<>();
+				ArrayList<Future<List<AbstractScoringResult>>> scoringTasks = new ArrayList<>();
 				try {
 					int count = 0;
 
@@ -521,7 +540,14 @@ public class EncyclopediaTwo {
 					} else {
 						localStripes = stripes;
 					}
-					scoringTasks.add(executor.submit(taskFactory.getScoringTask(scorer, tasks, localStripes, range, dutyCycle, precursors, resultsQueue)));
+					BlockingQueue<AbstractScoringResult> taskResults =
+							winners == null ? resultsQueue : new LinkedBlockingQueue<>();
+					var scoringTask = taskFactory.getScoringTask(scorer, tasks, localStripes, range, dutyCycle,
+							precursors, taskResults);
+					scoringTasks.add(executor.submit(() -> {
+						scoringTask.call();
+						return winners == null ? List.of() : List.copyOf(taskResults);
+					}));
 				}
 
 				if (rangeIndex+1<ranges.size()) {
@@ -537,9 +563,13 @@ public class EncyclopediaTwo {
 					Thread.sleep(500);
 				}
 				executor.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS);
-				for (Future<?> task : scoringTasks) {
+				// Read completed tasks in submission order, regardless of worker completion order.
+				for (Future<List<AbstractScoringResult>> task : scoringTasks) {
 					try {
-						task.get();
+						List<AbstractScoringResult> results = task.get();
+						if (winners != null) {
+							for (AbstractScoringResult result : results) winners.accept(result);
+						}
 					} catch (ExecutionException e) {
 						throw new IOException("Scoring worker failed for " + range, e.getCause());
 					}
@@ -553,6 +583,7 @@ public class EncyclopediaTwo {
 		}
 
 		progress.update("Organizing results", (1.0f+rangesFinished)/numberOfTasks);
+		if (winners != null) winners.emit(resultsQueue);
 	}finally
 
 	{

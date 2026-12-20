@@ -260,8 +260,8 @@ public class ContextFeatureScorer {
 							org.searlelab.msrawjava.io.StripeFileInterface interfaceForStripeFile = preparedJob.getDiaFileReader();
 							SearchPairSidecar pairs = new SearchPairSidecar();
 							try {
-								EncyclopediaTwo.generateFeatureFile(progress, workingLibrary, preparedJob, interfaceForStripeFile,
-										java.util.Optional.empty(), java.util.OptionalInt.empty(), pairs::record);
+								EncyclopediaTwo.generatePairedFeatureFile(progress, workingLibrary, preparedJob,
+										interfaceForStripeFile, pairs);
 							} finally {
 								interfaceForStripeFile.close();
 							}

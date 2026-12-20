@@ -8,10 +8,13 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.Rule;
@@ -23,6 +26,7 @@ import org.searlelab.msrawjava.model.Range;
 import edu.washington.gs.maccoss.encyclopedia.algorithms.AbstractScoringResult;
 import edu.washington.gs.maccoss.encyclopedia.algorithms.AbstractLibraryScoringTask;
 import edu.washington.gs.maccoss.encyclopedia.algorithms.PSMScorer;
+import edu.washington.gs.maccoss.encyclopedia.algorithms.TDCPeptideScoringResult;
 import edu.washington.gs.maccoss.encyclopedia.algorithms.library.EncyclopediaTwoJobData;
 import edu.washington.gs.maccoss.encyclopedia.datastructures.LibraryEntry;
 import edu.washington.gs.maccoss.encyclopedia.datastructures.PrecursorScanMap;
@@ -72,7 +76,60 @@ public class EncyclopediaTwoWorkerFailureTest {
 		}
 	}
 
+	@Test
+	public void pairedSearchKeepsFirstSubmittedWhenSecondWorkerPublishesFirst() throws Exception {
+		var settings = SearchParameterParser.getDefaultParameters();
+		settings.put("-numberOfThreadsUsed", "2");
+		var parameters = SearchParameterParser.parseParameters(settings);
+		var secondPublished = new CountDownLatch(1);
+		var submitted = new AtomicInteger();
+		var fixture = new ArrayList<LibraryEntry>();
+		var fixtureScans = new ArrayList<FragmentScan>();
+		var factory = new ContextEncyclopediaScoringFactory(parameters) {
+			@Override public AbstractLibraryScoringTask getScoringTask(PSMScorer scorer,
+					ArrayList<LibraryEntry> entries, ArrayList<FragmentScan> stripes, Range range,
+					float duty, PrecursorScanMap precursors, BlockingQueue<AbstractScoringResult> queue) {
+				int order = submitted.getAndIncrement();
+				if (order == 0) {
+					fixture.add(entries.get(0));
+					fixtureScans.add(stripes.get(0));
+				}
+				return new AbstractLibraryScoringTask(scorer, entries, stripes, precursors, queue, parameters) {
+					@Override protected Nothing process() {
+						if (order > 1) return Nothing.NOTHING;
+						if (order == 0) {
+							try {
+								assertTrue("Second task must publish first", secondPublished.await(5, TimeUnit.SECONDS));
+							} catch (InterruptedException interrupted) {
+								Thread.currentThread().interrupt();
+								throw new AssertionError(interrupted);
+							}
+						}
+						var result = new TDCPeptideScoringResult();
+						var names = Arrays.asList(scorer.getAuxScoreNames(null));
+						float[] scores = new float[names.size()];
+						scores[names.indexOf("primary")] = 1f;
+						scores[names.indexOf("evalue")] = order == 0 ? 2f : 3f;
+						result.addStripe(fixture.get(0), 1f, scores, 0f, 0f, fixtureScans.get(0));
+						queue.add(result);
+						if (order == 1) secondPublished.countDown();
+						return Nothing.NOTHING;
+					}
+				};
+			}
+		};
+		File features = search("submission-order", factory, true);
+		var rows = Files.readAllLines(features.toPath());
+		assertEquals(2, rows.size());
+		int evalue = Arrays.asList(rows.get(0).split("\t")).indexOf("evalue");
+		assertEquals(2f, Float.parseFloat(rows.get(1).split("\t")[evalue]), 0f);
+	}
+
 	private File search(String name, ContextEncyclopediaScoringFactory factory) throws Exception {
+		return search(name, factory, false);
+	}
+
+	private File search(String name, ContextEncyclopediaScoringFactory factory, boolean paired) throws Exception {
 		LibraryFile library = new LibraryFile();
 		try {
 			library.openFile(resource("/org/searlelab/context/io/IL2_and_IL15_Combo.elib"));
@@ -82,8 +139,13 @@ public class EncyclopediaTwoWorkerFailureTest {
 					new File(temporaryFolder.newFolder(name), "search"), factory);
 			var reader = job.getDiaFileReader();
 			try {
-				EncyclopediaTwo.generateFeatureFile(new EmptyProgressIndicator(false), library, job, reader,
-						Optional.empty(), OptionalInt.empty());
+				if (paired) {
+					EncyclopediaTwo.generatePairedFeatureFile(new EmptyProgressIndicator(false), library, job, reader,
+							new SearchPairSidecar());
+				} else {
+					EncyclopediaTwo.generateFeatureFile(new EmptyProgressIndicator(false), library, job, reader,
+							Optional.empty(), OptionalInt.empty());
+				}
 			} finally {
 				reader.close();
 			}
