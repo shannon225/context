@@ -193,16 +193,27 @@ public final class AllWorkflowExecutorCLI {
 				fasta, pyIsoPEP, fdr, outputDirectory, prefix, new HashMap<>(parameters), TARGET_PERCOLATOR_ENGINE_NAME,
 				"targeted", seed);
 
+		// mProphet takes one PSM per candidate; Percolator above kept every row under a unique id.
+		File mprophetInput = DirectoryOptions.subdirectory(outputDirectory, "mprophet-input");
+		File mprophetAll = new File(mprophetInput, prefix + COMPLETE_SUFFIX);
+		File mprophetBackground = new File(mprophetInput, prefix + BACKGROUND_SUFFIX);
+		File mprophetReference = new File(mprophetInput, prefix + REFERENCE_SUFFIX);
+		int removed = FeatureIds.bestPerCandidate(allFeatures, mprophetAll)
+				+ FeatureIds.bestPerCandidate(backgroundFeatures, mprophetBackground)
+				+ FeatureIds.bestPerCandidate(referenceFeatures, mprophetReference);
+		if (removed > 0) Logger.logLine("mProphet input: kept the best-scoring PSM per candidate (" + removed
+				+ " repeated rows removed across the feature files); inputs are in " + mprophetInput.getAbsolutePath());
+
 		Logger.logLine("[4/6] Running Context mProphet");
-		MProphetResult contextMProphet = runContextMProphet(backgroundFeatures, referenceFeatures, fasta,
+		MProphetResult contextMProphet = runContextMProphet(mprophetBackground, mprophetReference, fasta,
 				searchParameters, fdr, outputDirectory, prefix, seed);
 
 		Logger.logLine("[5/6] Running standard discovery mProphet");
-		MProphetResult standardMProphet = runStandardMProphet(allFeatures, fasta, searchParameters, fdr,
+		MProphetResult standardMProphet = runStandardMProphet(mprophetAll, fasta, searchParameters, fdr,
 				outputDirectory, prefix, seed);
 
 		Logger.logLine("[6/6] Running targeted mProphet");
-		MProphetResult targetMProphet = runTargetMProphet(referenceFeatures, fasta, searchParameters, fdr,
+		MProphetResult targetMProphet = runTargetMProphet(mprophetReference, fasta, searchParameters, fdr,
 				outputDirectory, prefix, seed);
 
 		Logger.logLine("Finished all workflows. Results are under " + outputDirectory.getAbsolutePath());

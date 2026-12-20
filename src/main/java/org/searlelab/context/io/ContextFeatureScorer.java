@@ -334,6 +334,9 @@ public class ContextFeatureScorer {
 								interfaceForStripeFile.close();
 							}
 							if (diagnostics != null) diagnostics.requireSuccess();
+							int renamedIds = FeatureIds.makeUnique(featuresToSplit);
+							if (renamedIds > 0) Logger.logLine("Repeated isolation windows produced " + renamedIds
+									+ " duplicate feature ids; made them unique with #n markers.");
 							pairs.write(featuresToSplit, pairSidecar, library, rawFile,
 									detections.stream().noneMatch(detection -> detection.status().equals("DETECTED")));
 						}
