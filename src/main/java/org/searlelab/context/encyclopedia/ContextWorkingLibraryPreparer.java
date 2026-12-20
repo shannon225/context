@@ -327,7 +327,7 @@ public final class ContextWorkingLibraryPreparer {
 				writer.write(assignment.targetKey() + "\t" + assignment.decoyKey() + "\t" + assignment.status() + "\t"
 						+ assignment.reason() + "\t" + settings.nce() + "\t" + settings.defaultCharge() + "\t"
 						+ settings.adjustNceForDia() + "\t" + (sourceFile == null ? "in-memory" : sourceFile.getAbsolutePath())
-						+ "\t6.9.23");
+						+ "\t6.12.15");
 				writer.newLine();
 			}
 		}

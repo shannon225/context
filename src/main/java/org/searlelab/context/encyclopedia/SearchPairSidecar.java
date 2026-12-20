@@ -110,7 +110,7 @@ public final class SearchPairSidecar {
 				writer.write(id + "\t" + label + "\t" + sequence + "\t" + charge + "\t" + relation.targetKey()
 						+ "\t" + relation.decoyKey() + "\t" + relation.relationType() + "\t" + relation.mode()
 						+ "\t" + relation.method() + "\t" + relation.eligibility() + "\tWINNER\t"
-						+ sourceLibrary.getAbsolutePath() + "\t" + run.getName() + "\t6.9.23");
+						+ sourceLibrary.getAbsolutePath() + "\t" + run.getName() + "\t6.12.15");
 				writer.newLine();
 			}
 			if (rowNumber == 1) throw new IOException("No scored feature rows in " + featureFile);

@@ -45,10 +45,10 @@ public final class ContextPredictionRuntime implements AutoCloseable {
 			}
 		} catch (NoSuchMethodException | LinkageError e) {
 			CodeSource source = libraryClass.getProtectionDomain().getCodeSource();
-			throw new IOException("Context requires the bundled Encyclopedia 6.9.23 API. Loaded "
+			throw new IOException("Context requires the bundled Encyclopedia 6.12.15 API. Loaded "
 					+ libraryClass.getName() + " from " + (source == null ? "unknown location" : source.getLocation())
 					+ ". Remove conflicting Encyclopedia jars from the runtime/IDE classpath and use the jar under "
-					+ "libs/maccoss/encyclopedia/6.9.23/. Missing or incompatible API: " + e.getMessage(), e);
+					+ "libs/maccoss/encyclopedia/6.12.15/. Missing or incompatible API: " + e.getMessage(), e);
 		}
 	}
 

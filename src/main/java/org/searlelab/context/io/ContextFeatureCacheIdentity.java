@@ -95,7 +95,7 @@ final class ContextFeatureCacheIdentity {
 	static String inputs(File library, File run, File fasta, File massList, SearchParameters parameters,
 			ContextFeatureScorer.Options options) throws IOException {
 		MessageDigest digest = sha256();
-		update(digest, "Context-matched-decoys-v2|Encyclopedia-6.9.23|JChronologer-1.0.10");
+		update(digest, "Context-matched-decoys-v2|Encyclopedia-6.12.15|JChronologer-1.0.10");
 		update(digest, parameters.toString());
 		update(digest, options.predictionNce() + "|" + options.predictionDefaultCharge() + "|"
 				+ options.adjustNceForDia() + "|" + options.candidateDiagnostics());
@@ -113,7 +113,7 @@ final class ContextFeatureCacheIdentity {
 	static String workingLibraryInputs(File library, File fasta, SearchParameters parameters,
 			ContextWorkingLibraryPreparer.Settings settings) throws IOException {
 		MessageDigest digest = sha256();
-		update(digest, "Context-shared-working-library-v1|Encyclopedia-6.9.23|JChronologer-1.0.10");
+		update(digest, "Context-shared-working-library-v1|Encyclopedia-6.12.15|JChronologer-1.0.10");
 		update(digest, parameters.toString());
 		update(digest, settings.nce() + "|" + settings.defaultCharge() + "|" + settings.adjustNceForDia());
 		for (File file : new File[] {library, fasta}) content(digest, file);

@@ -278,7 +278,7 @@ Then run Context on `run01.mzML`.
 ## Context matched-decoy feature scoring
 
 `features-folder` scores paired `.dia` and assay-schedule `.txt` files. It builds a predicted
-working library from the source `.elib` (shared by every run of that library; see below), chooses EncyclopeDIA 6.9.23's predicted or shuffled
+working library from the source `.elib` (shared by every run of that library; see below), chooses EncyclopeDIA 6.12.15's predicted or shuffled
 decoy mode, and writes only the best scored peak group per search candidate set to the feature
 TSV. A target with no predicted spectrum is excluded; a target with no predicted decoy is
 reported as target-only and can be searched alone when predicted mode is selected. The
@@ -360,7 +360,7 @@ If a source/IDE run reports `NoSuchMethodError` for
 `LibraryFile.getUniqueTargetPrecursorMetadata()`, its runtime Encyclopedia API differs
 from the one Context requires. Context now checks the required methods before prediction
 and reports the loaded class's artifact location. Reconcile that runtime/IDE classpath
-with `libs/maccoss/encyclopedia/6.9.23/encyclopedia-6.9.23.jar`, then rebuild and relaunch.
+with `libs/maccoss/encyclopedia/6.12.15/encyclopedia-6.12.15.jar`, then rebuild and relaunch.
 The bundled jar's SHA-256 is
 `06534c08bfc37f0c954272c09279e8d6f1426399bf74100899f7954ea059087d`.
 A version string alone does not establish that two jars have identical APIs. On Windows,
