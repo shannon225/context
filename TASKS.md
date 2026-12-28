@@ -778,3 +778,40 @@ Ariana asked to move to Phase 3 once Phase 2 was pushed (`abcd1e3`). The Phase 2
   - If generating here, which prediction settings: Context's defaults (NCE 27, charge 2) or the library's (NCE 33, charge 3)?
   - Either gives valid input for the parity comparison, since both tools read the same feature files. Her setting is what matches her pipeline.
 - **Next:** on Ariana's choice, produce or download the background/reference feature files and pair sidecars, then run the `CTX018-018` comparison-file steps.
+
+## CTX-022 — Context desktop GUI for PRM confidence estimation
+
+- Google implementation record: https://docs.google.com/document/d/1evHA-3psCMrB5r6iXlXbe9WBSo3k-ymPoVkOup8YCKE (Docs revisionId `AIABs5-GuKKwE3T8pXR-hfLI-DJxPmma2VSpmYB7ccsqbj5Dje48HMiVELCsBjiVTwOOKCA5zWvajPdOrn9Dk0EaBcnAyR6faPxTZZvaU4E`, 2026-12-28).
+- Scope of this checklist: implementation plan steps 1 to 3, plus the assay file name fix.
+- Approval status: **Approved** by Ariana on 2026-12-28 in chat ("1. Yes, I approve"). Fixture: the 100% mouse run with the listed elib, FASTA and assay (her words the same day); the converter is MSForest, the GUI of MSRawJava.
+- Branch: `ariana/gui` from `ariana/scoring` f6cfa73. Mock committed as c9a98ac.
+
+### Acceptance criteria (this checklist)
+
+- Missing or unusable inputs are reported before a run starts, naming the input.
+- A mass list such as `assay.csv` is accepted; existing `_assay.txt` output names are unchanged.
+- A Thermo `.raw` file is converted by an installed converter, and a missing converter or failed conversion is reported at that stage.
+- The GUI runs feature scoring outside the UI thread, one acquisition at a time, with further ones queued, and can cancel.
+- Reference and background partitions from a GUI run match the same CLI run on the agreed fixture.
+
+### Tasks
+
+- [ ] `CTX022-001` Agree on the fixture and reference CLI run. Depends on: Ariana. Check: fixture, settings and expected counts recorded in the guide from her confirmation.
+- [x] `CTX022-002` Sketch check against real names: replace the placeholder FASTA name in `ContextGuiMock` and regenerate the four mockups. Check: images reviewed.
+- [x] `CTX022-003` Accept assay names that do not end in `_assay.txt` (`io/MassListDecoyGenerator.getAssayPrefix`). Check: new cases in `MassListDecoyGeneratorTest` for `.csv`, `.txt` and `_assay.txt`; existing tests pass.
+- [x] `CTX022-004` Input validation before a run (new class in `gui`, reusing `RawFiles` and `IsolationWindowReader`). Depends on: 003. Check: JUnit 4 tests for each missing or malformed input.
+- [ ] `CTX022-005` Converter handoff for `.raw` (new class in `gui`). Depends on: Ariana naming the converter. Check: tests with a stand-in program for success, missing program and failure; one real conversion on her machine.
+- [x] `CTX022-006` Run launcher and queue: run the `features` command as a child process, stream the log, cancel, one at a time with a queue; GUI entry point. Depends on: 004. Check: tests for queue order, cancellation and non-zero exit.
+- [ ] `CTX022-007` Feature scoring and partition check on the fixture, GUI against CLI, on Ariana's Mac. Depends on: 001, 006. Check: identical reference and background target and decoy identities.
+- [x] `CTX022-008` Document the GUI in `README.md`. Depends on: 006. Check: commands in the text run as written.
+- [x] `CTX022-009` Validation: `mvn -Ppackage verify`; record failures and skips.
+- [ ] `CTX022-010` Ariana's final review.
+- [ ] `CTX022-011` Report outside the repo (ask where to save from a cloud session).
+
+### Log
+
+- 2026-12-28 `CTX022-001`: inputs found on Ariana's Mac (nine `.dia` runs, `IL2_and_IL15_Combo.elib`, `mus_musculus_reviewed_uniprot.fasta`, `assay.csv`). Proposed the 10% run; waiting on confirmation.
+- 2026-12-28 `CTX022-005`: converter is MSForest 26.12.15 (`org.searlelab.msrawjava.Main --format dia`), run with its bundled Java 21. Its command line exits 0 when it finds nothing to convert, so success is judged by the output file. Stand-in tests pass. Not done: a real `.raw` conversion (no `.raw` file available); the Windows install layout is unverified.
+- 2026-12-28 `CTX022-002`, `003`, `004`, `006`, `008`: implemented. `mvn -Ppackage verify`: 208 tests, 0 failures, 0 errors, 7 skipped (`CTX022-009`).
+- 2026-12-28 `CTX022-007`: 100% fixture on Linux x86_64 (her files, sha256 matched). Window (`features`) and command line (`percolator`) wrote byte-identical feature, reference and background files; pair sidecars identical apart from the folder path. Reference 295 targets, 175 decoys; background 10558 targets, 9886 decoys. Left open: the task says on Ariana's Mac.
+- 2026-12-28 `CTX022-001`: command line on this branch: 295 scored scheduled targets, 127 at q <= 0.01, 109 at PEP <= 0.01. The November outputs (503 at q <= 0.01) came from a build with the CTX-020 forced assay search. Expected counts await Ariana.
