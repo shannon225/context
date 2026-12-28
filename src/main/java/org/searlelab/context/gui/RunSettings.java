@@ -37,6 +37,15 @@ public record RunSettings(Engine engine, File acquisition, File library, File fa
 		return arguments;
 	}
 
+	/** Arguments for the {@code features} command, on {@code acquisition} or the file converted from it. */
+	public List<String> featureArguments(File acquisition) {
+		List<String> arguments = new ArrayList<>(List.of("features", acquisition.getPath(), library.getPath(), fasta.getPath(),
+				massList.getPath()));
+		if (predictionStore != null) arguments.addAll(List.of("--prediction-store", predictionStore.getPath()));
+		if (clearStaleStoreLock) arguments.addAll(List.of("--clear-stale-store-lock", "true"));
+		return arguments;
+	}
+
 	public File peptideReport() {
 		return new File(new File(outputDirectory, engine.outputFolder), prefix + ".peptide.reference.txt");
 	}

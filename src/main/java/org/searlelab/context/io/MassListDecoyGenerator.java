@@ -6,6 +6,8 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.searlelab.context.datastructures.IsolationWindow;
 
@@ -19,7 +21,7 @@ import edu.washington.gs.maccoss.encyclopedia.utils.massspec.PeptideUtils;
 public class MassListDecoyGenerator {
 
 	public static final String GENERATED_SUFFIX = "_td_assay.txt";
-	private static final String ASSAY_TXT_SUFFIX = "_assay.txt";
+	private static final Pattern MASS_LIST_NAME = Pattern.compile("(.+?)(?:_assay)?\\.(?i:csv|tsv|txt)");
 
 	public static void main(String[] args) throws Exception {
 		HashMap<String, String> arguments = CommandLineParser.parseArguments(args);
@@ -146,15 +148,16 @@ public class MassListDecoyGenerator {
 		return new File(directory, prefix + GENERATED_SUFFIX);
 	}
 
+	/** The name without its extension, and without a trailing {@code _assay}: assay.csv and x_assay.txt both work. */
 	private static String getAssayPrefix(File massList) {
 
 		String fileName = massList.getName();
+		Matcher name = MASS_LIST_NAME.matcher(fileName);
 
-		if (!fileName.endsWith(ASSAY_TXT_SUFFIX)) {
-			throw new IllegalArgumentException(
-					"Error with assay. Check to ensure assay file is real, and ends in .txt");
+		if (!name.matches()) {
+			throw new IllegalArgumentException("Mass list must be a .csv, .tsv or .txt file: " + fileName);
 		}
-		return fileName.substring(0, fileName.length() - ASSAY_TXT_SUFFIX.length());
+		return name.group(1);
 	}
 
 	private static void printHelp() {

@@ -57,7 +57,7 @@ public final class ContextGuiMock {
 		this.folder = folder;
 		File data = new File("/Users/arianashannon/Documents/Data/50pep_mouse_real_curve");
 		this.settings = new RunSettings(RunSettings.Engine.PERCOLATOR, new File(data, RUN + ".dia"),
-				new File(data, "IL2_and_IL15_Combo.elib"), new File(data, "mouse_proteome.fasta"),
+				new File(data, "IL2_and_IL15_Combo.elib"), new File(data, "mus_musculus_reviewed_uniprot.fasta"),
 				new File(data, "context_no_traps/assay.csv"), new File(data, "context_no_traps/results_10perc"), RUN, 0.01f, 1,
 				"q2pep", "/Users/arianashannon/context-env/bin/pyisopep", new File(data, "context_no_traps/prediction-cache"), false);
 	}

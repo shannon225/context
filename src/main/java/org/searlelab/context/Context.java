@@ -2,6 +2,7 @@ package org.searlelab.context;
 
 import java.util.Arrays;
 
+import org.searlelab.context.gui.ContextGui;
 import org.searlelab.context.io.ContextFeatureScorer;
 import org.searlelab.context.io.MassListDecoyGenerator;
 import org.searlelab.context.io.ScribeTwoFeatureScorerCLI;
@@ -23,6 +24,9 @@ public class Context {
 
 		switch (command) {
 
+		case "gui":
+			ContextGui.main(remaining);
+			break;
 		case "percolator":
 			ContextPercolatorExecutorCLI.main(remaining);
 			break;
@@ -71,6 +75,7 @@ public class Context {
 				"  percolator   train a Percolator SVM model and apply it to the dataset using cross-validation");
 		System.out
 				.println("  mprophet     train an mProphet LDA on the background, apply it to the reference peptides");
+		System.out.println("  gui          open the Context window (converts .raw and scores features)");
 		System.out.println("  features     score an acquisition and split features into reference and background");
 		System.out.println("  features-folder  score paired _maskedN DIA and mass-list files in a folder");
 		System.out.println("  scribe-features  score and partition one ScribeTwo acquisition or a seeded folder");

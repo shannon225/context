@@ -175,12 +175,53 @@ public final class ContextWindow extends JPanel {
 		cards.show(detail, "results");
 	}
 
-	/** Flag and value pairs after the engine name; values with spaces are quoted. */
+	public void showChecks(List<RunPanel.Check> checks) {
+		run.showChecks(checks);
+		cards.show(detail, "run");
+	}
+
+	public void showWaiting(String state, String note) {
+		openFolder.setEnabled(false);
+		run.showWaiting(state, note);
+		cards.show(detail, "run");
+	}
+
+	public void showScored(String note) {
+		run.showScored(note);
+		cards.show(detail, "run");
+	}
+
+	RunSettings settings() {
+		return setup.settings();
+	}
+
+	void setCommand(List<String> arguments) {
+		command = commandLine(arguments);
+	}
+
+	int selectedJob() {
+		return jobTable.getSelectedRow();
+	}
+
+	void selectJob(int row) {
+		jobTable.setRowSelectionInterval(row, row);
+	}
+
+	void onJobSelected(Runnable action) {
+		jobTable.getSelectionModel().addListSelectionListener(e -> {
+			if (!e.getValueIsAdjusting() && jobTable.getSelectedRow() >= 0) action.run();
+		});
+	}
+
+	void setCancelEnabled(boolean enabled) {
+		cancel.setEnabled(enabled);
+	}
+
+	/** The command name, then its arguments; any with spaces are quoted. */
 	static String commandLine(List<String> arguments) {
 		StringBuilder text = new StringBuilder("java -jar context.jar ").append(arguments.get(0));
-		for (int i = 1; i < arguments.size(); i += 2) {
-			String value = arguments.get(i + 1);
-			text.append(' ').append(arguments.get(i)).append(' ').append(value.contains(" ") ? '"' + value + '"' : value);
+		for (String value : arguments.subList(1, arguments.size())) {
+			text.append(' ').append(value.contains(" ") ? '"' + value + '"' : value);
 		}
 		return text.toString();
 	}

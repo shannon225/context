@@ -275,7 +275,28 @@ apptainer exec -B "$(mktemp -d /dev/shm/wineXXXX)":/mywineprefix \
   pwiz.sif wine msconvert run01.raw -o .
 ```
 
-Then run Context on `run01.mzML`.
+Then run Context on `run01.mzML`. The [window](#the-context-window) can do this conversion for you with MSForest.
+
+## The Context window
+
+```bash
+java -jar context.jar gui
+```
+
+The window is being built in stages. It now checks the inputs, converts a Thermo `.raw` file, and
+runs the same feature scoring as the `features` command, one acquisition at a time. Acquisitions
+added while one is running wait their turn. Training and confidence estimation are not connected
+yet, so it reports no q-values.
+
+- Required: acquisition (`.raw`, `.d`, `.dia` or `.mzML`), spectral library (`.elib` or `.dlib`),
+  FASTA, mass list (`.csv`, `.tsv` or `.txt`) and an output folder.
+- Feature files are written beside the acquisition, as the `features` command does. The output folder
+  receives the converted `.dia` of a `.raw` file, and feature files are then written there.
+- `.raw` conversion uses [MSForest](https://github.com/searlelab/MSRawJava) and its bundled Java.
+  Context looks in `/Applications/MSForest`, `~/Applications/MSForest` and
+  `C:\Program Files\MSForest`; set another folder with `java -Dcontext.msforest=<folder> -jar context.jar gui`.
+  An existing `.dia` is never replaced.
+- A large library needs memory, for example `java -Xmx8g -jar context.jar gui`.
 
 ## Context matched-decoy feature scoring
 
@@ -445,6 +466,7 @@ java -jar context.jar <command> -h
 | `percolator` | train Percolator on the background, apply it to the reference |
 | `mprophet` | train an mProphet LDA on the background, apply it to the reference |
 | `decoys` | add entrapment decoys to a mass list |
+| `gui` | open the Context window |
 | `features` | score an acquisition and split the features, without running an engine |
 | `features-folder` | score paired seeded DIA and assay-schedule files in a folder |
 | `scribe-features` | run ScribeTwo feature scoring for one acquisition or a seeded folder |

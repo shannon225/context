@@ -28,6 +28,24 @@ public class MassListDecoyGeneratorTest {
 	}
 
 	@Test
+	public void namesTheGeneratedAssayForAnyMassListName() throws IOException {
+		String[][] cases = {{"assay.csv", "assay_td_assay.txt"}, {"run.txt", "run_td_assay.txt"},
+				{"targets_assay.txt", "targets_td_assay.txt"}, {"targets_assay.csv", "targets_td_assay.txt"}};
+		for (String[] names : cases) {
+			String d = names[0].endsWith(".csv") ? "," : "\t";
+			File list = write(names[0], String.join(d, "Compound", "Formula", "Adduct", "m/z", "z", "RT", "Window", "isDecoy"),
+					String.join(d, "LPFPIIDDK", "", "(no adduct)", "521.7899", "2", "25.0", "5.0", "false"));
+			File generated = MassListDecoyGenerator.checkIfDecoysArePresent(list, folder.newFolder(), 0);
+			assertEquals(names[1], generated.getName());
+		}
+	}
+
+	@Test(expected = IllegalArgumentException.class)
+	public void refusesAMassListThatIsNotText() throws IOException {
+		MassListDecoyGenerator.checkIfDecoysArePresent(folder.newFile("assay.xlsx"), folder.getRoot(), 0);
+	}
+
+	@Test
 	public void recognisesAnAssayWithoutDecoys() throws IOException {
 		assertFalse(MassListDecoyGenerator.hasDecoys(targetsOnly().getAbsolutePath()));
 	}

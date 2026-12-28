@@ -65,6 +65,19 @@ final class RunPanel extends JPanel {
 		showStages(current, null);
 	}
 
+	/** A heading with no stages, for a job that is waiting or was cancelled. */
+	void showWaiting(String state, String note) {
+		heading(state, note, BLUE);
+		body.removeAll();
+		refresh();
+	}
+
+	/** The stages up to the split are done; training has not been started. */
+	void showScored(String note) {
+		heading("Features scored", "<html>" + note + "</html>", BLUE);
+		showStages(RunStage.SPLIT, null, true);
+	}
+
 	/** Names the stage that failed and why. No confidence result is shown. */
 	void showFailed(RunStage stage, String reason, String whatToDo) {
 		heading("Run stopped: no confidence result", stage.title + " failed. Files from earlier stages were kept.", RED);
@@ -72,10 +85,15 @@ final class RunPanel extends JPanel {
 	}
 
 	private void showStages(RunStage current, String failure) {
+		showStages(current, failure, false);
+	}
+
+	private void showStages(RunStage current, String failure, boolean currentDone) {
 		body.removeAll();
 		int y = 0;
 		for (RunStage stage : RunStage.values()) {
 			int order = stage.compareTo(current);
+			if (currentDone && order == 0) order = -1;
 			boolean broken = failure != null && order == 0;
 			line(y++, icon(broken ? Glyph.CROSS : order < 0 ? Glyph.CHECK : order == 0 ? Glyph.WORKING : Glyph.WAITING, 18,
 					broken ? RED : order <= 0 ? BLUE : GRAY), stage.title, stage.description);
