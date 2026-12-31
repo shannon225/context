@@ -148,7 +148,7 @@ public class ContextEncyclopediaScoringFactory extends EncyclopediaTwoScoringFac
 				getScoringTask(scorer, entries, stripes, range, raw.getRanges().get(range).getAverageDutyCycle(),
 						forcedPrecursors, queue).call();
 			}
-			completed.add(assays.detection(row, problem, scans));
+			completed.add(assays.detection(row, problem, scans, policy.force));
 		}
 		detections = java.util.List.copyOf(completed);
 	}

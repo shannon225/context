@@ -21,6 +21,20 @@ import edu.washington.gs.maccoss.encyclopedia.filereaders.SearchParameterParser;
 import edu.washington.gs.maccoss.encyclopedia.utils.massspec.PeptideUtils;
 
 public class AssayCandidateTrackerTest {
+    @Test public void unforcedMissingCandidateIsExplicitNonDetectionButForcedIsStrict() {
+        var p = SearchParameterParser.getDefaultParametersObject();
+        var tracker = new AssayCandidateTracker(List.of(new IsolationWindow("PEPTIDEK", 500,
+                (byte) 2, 100, 102, false)), p);
+        var row = tracker.rows().get(0);
+        assertEquals(new AssayCandidateTracker.Detection("NOT_DETECTED", "NO_VALID_SEARCH_CANDIDATE"),
+                tracker.detection(row, null, 38, false));
+        assertEquals(new AssayCandidateTracker.Detection("NOT_DETECTED", "NO_APPLICABLE_MS2_SCANS"),
+                tracker.detection(row, null, 0, false));
+        assertEquals("NO_REFERENCE", tracker.detection(row, "NO_EXACT_REFERENCE", 38, false).status());
+        assertThrows(IllegalStateException.class, () -> tracker.detection(row, null, 38, true));
+        assertThrows(IllegalArgumentException.class, () -> tracker.detection(row, null, -1, false));
+    }
+
 	@Test public void rawTrackerRejectsMalformedAssaysBeforeScanCoverageCanHideThem() {
 		var p = SearchParameterParser.getDefaultParametersObject();
 		for (var bad : List.of(

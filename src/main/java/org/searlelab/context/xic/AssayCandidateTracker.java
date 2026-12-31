@@ -52,11 +52,17 @@ public final class AssayCandidateTracker {
 	}
 	/** Only the assay target's evidence determines detection, never its matched search decoy. */
 	public synchronized Detection detection(Row row, String referenceProblem, int applicableScans) {
+        return detection(row, referenceProblem, applicableScans, true);
+    }
+
+    /** An unforced search may legitimately produce no candidate. Forced arms retain the strict invariant. */
+    public synchronized Detection detection(Row row, String referenceProblem, int applicableScans, boolean requireCandidate) {
 		if (referenceProblem != null) return new Detection("NO_REFERENCE", referenceProblem);
 		if (applicableScans < 0) throw new IllegalArgumentException("Negative assay scan count");
 		if (applicableScans == 0) return new Detection("NOT_DETECTED", "NO_APPLICABLE_MS2_SCANS");
 		Evidence observed = evidence.get(row.number()).get(new CandidateKey(row.correctedSequence(), row.window().getCharge(), false));
 		if (observed == null || !observed.scored()) {
+            if (!requireCandidate) return new Detection("NOT_DETECTED", "NO_VALID_SEARCH_CANDIDATE");
 			throw new IllegalStateException("Assay row " + row.number() + " has a reference and MS2 scans but no valid scored candidate");
 		}
 		String reason = observed.searched() ? "SEARCH_SCORED" : "FORCED_SCORED";
