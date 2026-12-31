@@ -226,12 +226,14 @@ public class ContextFeatureScorer {
 		File effectiveMassList = prepareMassList(massListPath, baseName, shuffledSeed, options.generateShuffledDecoys());
 
 		// Set up the variables to run an Encyclopedia job
-		SearchParameters openingParameters = SearchParameterParser.getDefaultParametersObject();
+		if (StudySearchParameters.enabled() && (!options.searchOverrides().isEmpty() || options.allowLegacyFeatures()))
+			throw new IllegalArgumentException("Study mode forbids legacy features and manual search overrides");
+		SearchParameters openingParameters = StudySearchParameters.enabled() ? StudySearchParameters.openingParameters() : SearchParameterParser.getDefaultParametersObject();
 		LibraryInterface interfaceForLibrary = BlibToLibraryConverter.getFile(library, fasta, openingParameters);
 		SearchParameters params;
 		LibraryScoringFactory scoringForLibrary;
 		try {
-			params = SearchToleranceSettings.resolve(interfaceForLibrary, options.useLibraryParameters(), options.searchOverrides());
+			params = StudySearchParameters.enabled() ? StudySearchParameters.atScorer(interfaceForLibrary) : SearchToleranceSettings.resolve(interfaceForLibrary, options.useLibraryParameters(), options.searchOverrides());
 			scoringForLibrary = new ContextEncyclopediaScoringFactory(params);
 		} catch (IOException | SQLException | RuntimeException e) {
 			if (interfaceForLibrary instanceof LibraryFile) ((LibraryFile) interfaceForLibrary).close();
@@ -493,6 +495,7 @@ public class ContextFeatureScorer {
 	public static ArrayList<ScoredFeature> scoreFeatures(int shuffledSeed, File library, File rawFile, File fasta, String baseName,
 			String massListPath) throws IOException, SQLException, DataFormatException, InterruptedException {
 
+		if (StudySearchParameters.enabled()) throw new IllegalArgumentException("Study mode requires scoreFeaturesForContext, not legacy scoreFeatures");
 		// Run an Encyclopedia job
 		SearchParameters params = SearchParameterParser.getDefaultParametersObject();
 		LibraryScoringFactory scoringForLibrary = new ContextEncyclopediaScoringFactory(params);
