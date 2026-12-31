@@ -16,7 +16,7 @@ public class ContextPredictionRuntimeTest {
 		ContextPredictionRuntime.requireLibraryApi();
 		IOException error = assertThrows(IOException.class,
 				() -> ContextPredictionRuntime.requireLibraryApi(ContextPredictionRuntimeTest.class));
-		assertTrue(error.getMessage().contains("bundled Encyclopedia 6.9.23"));
+		assertTrue(error.getMessage().contains("bundled Encyclopedia 6.12.15"));
 		assertTrue(error.getMessage().contains(getClass().getProtectionDomain().getCodeSource().getLocation().toString()));
 		assertTrue(error.getCause() instanceof NoSuchMethodException);
 	}

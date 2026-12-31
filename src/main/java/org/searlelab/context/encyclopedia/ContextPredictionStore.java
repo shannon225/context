@@ -37,7 +37,7 @@ public final class ContextPredictionStore implements AutoCloseable {
 	public static final String DEFAULT_DIRECTORY_NAME = "prediction-cache";
 	static final String PROFILE_SUFFIX = ".context-profile";
 	static final String PROFILE_METADATA_KEY = "ContextPredictionProfile";
-	private static final String PROFILE_VERSION = "Context-prediction-store-v1|Encyclopedia-6.9.23|JChronologer-1.0.10";
+	private static final String PROFILE_VERSION = "Context-prediction-store-v1|Encyclopedia-6.12.15|JChronologer-1.0.10";
 
 	private final LibraryFile cache;
 	private final File cacheFile;
