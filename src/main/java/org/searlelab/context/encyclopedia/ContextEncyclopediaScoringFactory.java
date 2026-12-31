@@ -23,6 +23,21 @@ import edu.washington.gs.maccoss.encyclopedia.datastructures.SearchParameters;
 public class ContextEncyclopediaScoringFactory extends EncyclopediaTwoScoringFactory {
 	
 	private final SearchParameters parameters;
+	private PeakEvidenceWriter evidence;
+	public void setEvidence(PeakEvidenceWriter writer) { evidence=writer; }
+
+	@Override public edu.washington.gs.maccoss.encyclopedia.filewriters.PeptideScoringResultsConsumer getResultsConsumer(
+			java.io.File file, String[] names, BlockingQueue<AbstractScoringResult> queue, StripeFileInterface dia,
+			edu.washington.gs.maccoss.encyclopedia.filereaders.LibraryInterface library) {
+		if (evidence==null) return super.getResultsConsumer(file,names,queue,dia,library);
+		return new edu.washington.gs.maccoss.encyclopedia.filewriters.ScoringResultsToTSVConsumer(
+				file,dia,names,queue,parameters,java.util.Optional.empty(),true) {
+			@Override protected void processResult(AbstractScoringResult result) {
+				super.processResult(result);
+				evidence.record(result,dia);
+			}
+		};
+	}
 	private final CandidateDiagnosticWriter diagnosticWriter;
 	private final AssayCandidateTracker assays;
 	private final StripeFileInterface raw;

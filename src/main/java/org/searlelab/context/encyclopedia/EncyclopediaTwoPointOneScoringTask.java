@@ -105,7 +105,8 @@ public class EncyclopediaTwoPointOneScoringTask extends AbstractLibraryScoringTa
 	@Override
 	protected Nothing process() {
 		if (super.stripes.size()==0) return Nothing.NOTHING;
-		TDCPeptideScoringResult result=new TDCPeptideScoringResult();
+		PeakEvidenceResult evidence=PeakEvidenceResult.enabled()?new PeakEvidenceResult(0):null;
+		TDCPeptideScoringResult result=evidence==null?new TDCPeptideScoringResult():evidence;
 		
 		MassTolerance libraryTolerance=parameters.getLibraryFragmentTolerance();
 		EncyclopediaScorer eScorer=(EncyclopediaScorer)scorer;
@@ -218,6 +219,7 @@ public class EncyclopediaTwoPointOneScoringTask extends AbstractLibraryScoringTa
 			float[] bestAuxScores=null;
 			float bestDeltaPrecursor=0, bestDeltaFragment=0;
 			FragmentScan bestStripe=null;
+			PeakEvidenceResult.Peak bestPeak=null;
 			
 			TIntHashSet takenScans=new TIntHashSet();
 			
@@ -259,6 +261,7 @@ public class EncyclopediaTwoPointOneScoringTask extends AbstractLibraryScoringTa
 					
 					float[][] chromatograms=General.transposeMatrix(localRawIntensities);
 					ArrayList<float[]> chromatogramList=new ArrayList<float[]>();
+					ArrayList<Integer> kept=evidence==null?null:new ArrayList<>();
 					for (int j = 0; j < chromatograms.length; j++) {
 						if (General.sum(chromatograms[j])>0.0f) {
 							if (parameters.isSmoothIntegrations()) {
@@ -267,6 +270,7 @@ public class EncyclopediaTwoPointOneScoringTask extends AbstractLibraryScoringTa
 							if (parameters.isSubtractBackground()) {
 								chromatograms[j]=BackgroundSubtractionFilter.backgroundSubtractMovingMedian(chromatograms[j], movingAverageLength*10);
 							}
+							if (kept!=null) kept.add(j);
 							chromatogramList.add(chromatograms[j]);
 						}
 					}
@@ -384,6 +388,9 @@ public class EncyclopediaTwoPointOneScoringTask extends AbstractLibraryScoringTa
 					}
 					if (bestStripe==null || score > bestScore) {
 						bestStripe=stripe;
+						if (evidence!=null && assayWindow!=null && retainWeakAssayCandidate)
+							bestPeak=PeakEvidenceResult.capture(data, localRetentionTimes, scans, index, lowerWindow,
+								signal.extracted(), signal.processed(), precursorIsolationRange, true, assayWindow!=null, ions, kept, chromatogramList, parameters);
 						bestAuxScores=auxScoreArray;
 						bestScore=score;
 						bestDeltaPrecursor=deltaPrecursorMass;
@@ -415,6 +422,8 @@ public class EncyclopediaTwoPointOneScoringTask extends AbstractLibraryScoringTa
 						auxScoreArray[0]=score; // update score with LDA
 					}
 					result.addStripe(entry, score, auxScoreArray, deltaPrecursorMass, deltaFragmentMass, stripe);
+					if (evidence!=null) evidence.attach(PeakEvidenceResult.capture(data, localRetentionTimes, scans, index, lowerWindow,
+								signal.extracted(), signal.processed(), precursorIsolationRange, false, assayWindow!=null, ions, kept, chromatogramList, parameters));
 					if (identifiedPeaks>peaksKept) {
 						// keep N+1 peaks
 						break;
@@ -425,6 +434,7 @@ public class EncyclopediaTwoPointOneScoringTask extends AbstractLibraryScoringTa
 			
 			if (assayWindow != null && retainWeakAssayCandidate && identifiedPeaks == 0 && bestStripe != null) {
 				result.addStripe(entry, bestScore, bestAuxScores, bestDeltaPrecursor, bestDeltaFragment, bestStripe);
+				if (evidence!=null) evidence.attach(bestPeak);
 			}
 
 			
@@ -435,7 +445,7 @@ public class EncyclopediaTwoPointOneScoringTask extends AbstractLibraryScoringTa
 		return Nothing.NOTHING;
 	}
 
-	private record Signal(float[][] intensities, float[] times, float[] scores) {}
+	private record Signal(float[][] intensities, float[] times, float[] scores, float[][] processed, float[][] extracted) {}
 
 	private Signal scoreChromatograms(ArrayList<FragmentScan> scans, FragmentIon[] ions,
 			float[] predictedIntensities, float[] correlation, Optional<FragmentIon[]> modificationSpecificIons,
@@ -456,6 +466,7 @@ public class EncyclopediaTwoPointOneScoringTask extends AbstractLibraryScoringTa
 				retentionTimes[i]=scans.get(i).getScanStartTime();
 			}
 
+			float[][] extracted=PeakEvidenceResult.enabled()?allSqrtIntensities:null;
 			float[][] transposeChromatograms=General.transposeMatrix(allSqrtIntensities);
 			float[][] transposeNormalizedChromatograms=new float[transposeChromatograms.length][];
 
@@ -562,7 +573,7 @@ public class EncyclopediaTwoPointOneScoringTask extends AbstractLibraryScoringTa
 //			traces.add(new XYTrace(General.divide(retentionTimes, 60f), primary, GraphType.boldline, getTaskName(), Color.red, 4f));
 //			Charter.launchChart("time", "score", false, traces.toArray(new XYTrace[0]));
 
-		return new Signal(allSqrtIntensities, retentionTimes, primary);
+		return new Signal(allSqrtIntensities, retentionTimes, primary, transposeChromatograms, extracted);
 	}
 
 	public Pair<double[], float[]> extract(Spectrum spectrum, FragmentIon[] ions) {

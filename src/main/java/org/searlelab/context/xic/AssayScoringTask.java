@@ -3,6 +3,7 @@ package org.searlelab.context.xic;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import org.searlelab.context.encyclopedia.PeakEvidenceResult;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.function.Consumer;
@@ -43,16 +44,21 @@ public final class AssayScoringTask extends AbstractLibraryScoringTask {
 
 	@Override protected Nothing process() {
 		var candidates = new ArrayList<ScoredPSM>();
-		score(entries, false, candidates);
+		var observedPeaks = new java.util.IdentityHashMap<ScoredPSM, PeakEvidenceResult.Peak>();
+		score(entries, false, candidates, observedPeaks);
 		var scored = new HashSet<AssayCandidateTracker.CandidateKey>();
 		for (ScoredPSM candidate : candidates) scored.add(AssayCandidateTracker.CandidateKey.of(candidate.getLibraryEntry()));
 		var missing = new ArrayList<LibraryEntry>();
 		for (LibraryEntry entry : entries) if (!scored.contains(AssayCandidateTracker.CandidateKey.of(entry))) missing.add(entry);
-		if (policy.force && !missing.isEmpty()) score(missing, true, candidates);
+		if (policy.force && !missing.isEmpty()) score(missing, true, candidates, observedPeaks);
 		// Intermediate task queues are private. Only the combined candidate set enters the output queue.
-		var result = new TDCPeptideScoringResult();
-		for (ScoredPSM candidate : candidates) result.addStripe(candidate.getLibraryEntry(), candidate.getPrimaryScore(),
+		var peaks = PeakEvidenceResult.enabled() ? new PeakEvidenceResult(row.number()) : null;
+		TDCPeptideScoringResult result = peaks==null ? new TDCPeptideScoringResult() : peaks;
+		for (ScoredPSM candidate : candidates) {
+			result.addStripe(candidate.getLibraryEntry(), candidate.getPrimaryScore(),
 				candidate.getAuxScores(), candidate.getDeltaPrecursorMass(), candidate.getDeltaFragmentMass(), candidate.getMSMS());
+			if (peaks!=null) peaks.attach(observedPeaks.remove(candidate));
+		}
 		if (diagnostics != null) diagnostics.accept(result.getGoodMSMSCandidates());
 		result.trim(1);
 		tracker.retained(row, result.getGoodMSMSCandidates());
@@ -60,11 +66,18 @@ public final class AssayScoringTask extends AbstractLibraryScoringTask {
 		return Nothing.NOTHING;
 	}
 
-	private void score(ArrayList<LibraryEntry> selected, boolean forced, ArrayList<ScoredPSM> candidates) {
+	private void score(ArrayList<LibraryEntry> selected, boolean forced, ArrayList<ScoredPSM> candidates,
+			java.util.IdentityHashMap<ScoredPSM, PeakEvidenceResult.Peak> observedPeaks) {
+		var queue = new LinkedBlockingQueue<AbstractScoringResult>();
+		int first = candidates.size();
 		new EncyclopediaTwoPointOneScoringTask(scorer, selected, stripes, isolationRange, dutyCycle, precursors,
-				new LinkedBlockingQueue<>(), parameters, observed -> {
+				queue, parameters, observed -> {
 					tracker.scored(row, observed, forced);
 					candidates.addAll(observed);
 				}, policy.bounds(row.window()), forced).call();
+		if (queue.poll() instanceof PeakEvidenceResult source) {
+			for (var candidate : candidates.subList(first, candidates.size()))
+				observedPeaks.put(candidate, source.require(candidate));
+		}
 	}
 }

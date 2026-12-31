@@ -265,6 +265,8 @@ public class ContextFeatureScorer {
 				File existing = new File(baseName + suffix);
 				if (existing.exists()) throw new IOException("Unknown existing split output; choose a fresh output location: " + existing);
 			}
+			boolean capturePeaks = org.searlelab.context.encyclopedia.PeakEvidenceResult.enabled();
+			if (reuse && capturePeaks) throw new IOException("Peak evidence requires a fresh output directory");
 			if (reuse && options.allowLegacyFeatures() && !pairSidecar.exists() && !identityManifest.exists()) {
 				throw new IOException("Legacy features cannot establish full-gradient assay detection coverage; "
 						+ "rerun from raw data in a fresh output location.");
@@ -320,12 +322,14 @@ public class ContextFeatureScorer {
 					try {
 						workingLibrary.openFile(shared.library());
 						if (supplement != null) assayLibrary.openFile(supplement.library());
-						try (CandidateDiagnosticWriter diagnostics = diagnosticFile == null ? null : new CandidateDiagnosticWriter(
+						try (var peaks = capturePeaks ? new org.searlelab.context.encyclopedia.PeakEvidenceWriter(featuresToSplit) : null;
+								CandidateDiagnosticWriter diagnostics = diagnosticFile == null ? null : new CandidateDiagnosticWriter(
 								diagnosticFile, EncyclopediaTwoDecoyStrategy.resolve(workingLibrary, params).getMode())) {
 							org.searlelab.msrawjava.io.StripeFileInterface interfaceForStripeFile = job.getDiaFileReader();
 							SearchPairSidecar pairs = new SearchPairSidecar();
 							try {
 								var preparedFactory = new ContextEncyclopediaScoringFactory(params, diagnostics, tracker, interfaceForStripeFile);
+								preparedFactory.setEvidence(peaks);
 								if (supplement != null) preparedFactory.setAssaySupplement(assayLibrary, supplement.failures());
 								var preparedJob = new EncyclopediaTwoJobData(rawFile, fasta, workingLibrary, workingLibrary, outputPrefix, preparedFactory);
 								ProgressIndicator progress = new EmptyProgressIndicator(true);

@@ -96,6 +96,7 @@ final class ContextFeatureCacheIdentity {
 			ContextFeatureScorer.Options options) throws IOException {
 		MessageDigest digest = sha256();
 		update(digest, "Context-matched-decoys-v1|assay-full-gradient-scoring-v3|Encyclopedia-6.12.15|JChronologer-1.0.10");
+		if (org.searlelab.context.encyclopedia.PeakEvidenceResult.enabled()) update(digest, "peak-evidence-v1");
 		update(digest, "Phase2-matched-windows-v2-arm=" + org.searlelab.context.xic.StudyAssayPolicy.current());
 		update(digest, parameters.toString());
 		update(digest, options.predictionNce() + "|" + options.predictionDefaultCharge() + "|"

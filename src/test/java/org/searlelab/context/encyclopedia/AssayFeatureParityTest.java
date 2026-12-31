@@ -60,12 +60,35 @@ public class AssayFeatureParityTest {
                     assayMode ? assay::addAll : baseline::addAll,
                     assayMode ? new Range(-Float.MAX_VALUE, Float.MAX_VALUE) : null, false).call();
         }
+        var nativeQueue = new LinkedBlockingQueue<AbstractScoringResult>();
+        new edu.washington.gs.maccoss.encyclopedia.algorithms.library.EncyclopediaTwoPointOneScoringTask(
+                scorer, new ArrayList<>(List.of(entry)), scans, new Range(499,501), 1,
+                new PrecursorScanMap(ms1), nativeQueue, p, true).call();
+        var nativeResult = nativeQueue.remove();
+        assertEquals(1,nativeResult.getGoodMSMSCandidates().size());
+        var nativeWinner = nativeResult.getGoodMSMSCandidates().get(0);
         assertFalse("Fixture must exercise normally gated candidates, not just fallback", baseline.isEmpty());
         assertEquals(baseline.size(), assay.size());
+        var best = baseline.stream().max(java.util.Comparator.comparingDouble(ScoredPSM::getPrimaryScore)).orElseThrow();
+        assertEquals(nativeWinner.getMSMS().getSpectrumIndex(),best.getMSMS().getSpectrumIndex());
+        System.out.println("Native main pass and adapter fixture scores " + nativeWinner.getPrimaryScore()
+                + " / " + best.getPrimaryScore() + " pre-trim Context count " + baseline.size());
         for (int i = 0; i < baseline.size(); i++) {
             assertEquals(baseline.get(i).getMSMS().getScanStartTime(), assay.get(i).getMSMS().getScanStartTime(), 0);
             assertEquals(baseline.get(i).getPrimaryScore(), assay.get(i).getPrimaryScore(), 0);
             assertArrayEquals(baseline.get(i).getAuxScores(), assay.get(i).getAuxScores(), 0);
+        }
+    }
+
+    @Test public void evidenceSurvivesRemappingAndTrimming() {
+        String key="context.study.peakEvidence";
+        String old=System.setProperty(key,"true");
+        try {
+            searchedAndForcedCandidatesCompeteOnBothSidesWithoutSecondChances();
+            fullRunAssayAndBackgroundProduceIdenticalFeatures();
+        } finally {
+            if (old==null) System.clearProperty(key);
+            else System.setProperty(key,old);
         }
     }
 
@@ -125,6 +148,17 @@ public class AssayFeatureParityTest {
                 assertFalse(bounded.evidence(boundedRow, searched).forced());
                 assertEquals(policy.force, bounded.evidence(boundedRow, forced).forced());
                 assertEquals(1, boundedQueue.size());
+                if (PeakEvidenceResult.enabled()) {
+                    var output=(PeakEvidenceResult)boundedQueue.remove();
+                    assertEquals(1,output.size());
+                    assertNotNull(output.require(output.getGoodMSMSCandidates().get(0)));
+                    assertEquals(policy.force,output.admitted().stream().anyMatch(c -> output.require(c).fallback()));
+                    for (var c : output.admitted()) {
+                        var evidence=output.require(c);
+                        assertFalse(evidence.support().toTSV("fixture", c.getLibraryEntry().isDecoy()).isEmpty());
+                        assertEquals(forced.getPeptideModSeq().equals(c.getLibraryEntry().getPeptideModSeq()) && forced.isDecoy()==c.getLibraryEntry().isDecoy(),evidence.fallback());
+                    }
+                }
             }
 
         }
