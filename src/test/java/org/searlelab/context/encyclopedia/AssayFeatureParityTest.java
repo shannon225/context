@@ -111,6 +111,22 @@ public class AssayFeatureParityTest {
             assertEquals(1, queue.size());
             assertEquals("DETECTED", tracker.detection(row, null, scans.size()).status());
             assertNotEquals(tracker.evidence(row, target).retained(), tracker.evidence(row, decoy).retained());
+            // Same actual scans and normal scoring; only the missing-candidate fallback differs.
+            for (var policy : new org.searlelab.context.xic.StudyAssayPolicy[]{
+                    org.searlelab.context.xic.StudyAssayPolicy.RT1, org.searlelab.context.xic.StudyAssayPolicy.RT2}) {
+                var bounded = new AssayCandidateTracker(List.of(new IsolationWindow("PEPTIDEK", 500,
+                        (byte) 2, 100, 180, false)), p);
+                var boundedRow = bounded.rows().get(0);
+                var boundedQueue = new LinkedBlockingQueue<AbstractScoringResult>();
+                new org.searlelab.context.xic.AssayScoringTask(new EncyclopediaTwoScoringFactory(p).getLibraryScorer(null),
+                        new ArrayList<>(List.of(target, decoy)), scans, new Range(499, 501), 1,
+                        new PrecursorScanMap(new ArrayList<>()), boundedQueue, p, bounded, boundedRow, null, policy).call();
+                assertTrue(bounded.evidence(boundedRow, searched).searched());
+                assertFalse(bounded.evidence(boundedRow, searched).forced());
+                assertEquals(policy.force, bounded.evidence(boundedRow, forced).forced());
+                assertEquals(1, boundedQueue.size());
+            }
+
         }
     }
 

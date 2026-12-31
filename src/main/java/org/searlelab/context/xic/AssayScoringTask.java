@@ -22,14 +22,23 @@ public final class AssayScoringTask extends AbstractLibraryScoringTask {
 	private final Range isolationRange;
 	private final float dutyCycle;
 	private final Consumer<List<ScoredPSM>> diagnostics;
+	private final StudyAssayPolicy policy;
+
+    public AssayScoringTask(PSMScorer scorer, ArrayList<LibraryEntry> entries, ArrayList<FragmentScan> stripes,
+            Range isolationRange, float dutyCycle, PrecursorScanMap precursors,
+            BlockingQueue<AbstractScoringResult> queue, SearchParameters parameters,
+            AssayCandidateTracker tracker, AssayCandidateTracker.Row row, Consumer<List<ScoredPSM>> diagnostics) {
+        this(scorer, entries, stripes, isolationRange, dutyCycle, precursors, queue, parameters,
+                tracker, row, diagnostics, StudyAssayPolicy.RT3);
+    }
 
 	public AssayScoringTask(PSMScorer scorer, ArrayList<LibraryEntry> entries, ArrayList<FragmentScan> stripes,
 			Range isolationRange, float dutyCycle, PrecursorScanMap precursors,
 			BlockingQueue<AbstractScoringResult> queue, SearchParameters parameters,
-			AssayCandidateTracker tracker, AssayCandidateTracker.Row row, Consumer<List<ScoredPSM>> diagnostics) {
+			AssayCandidateTracker tracker, AssayCandidateTracker.Row row, Consumer<List<ScoredPSM>> diagnostics, StudyAssayPolicy policy) {
 		super(scorer, entries, stripes, precursors, queue, parameters);
 		this.tracker = tracker; this.row = row; this.isolationRange = isolationRange;
-		this.dutyCycle = dutyCycle; this.diagnostics = diagnostics;
+		this.dutyCycle = dutyCycle; this.diagnostics = diagnostics; this.policy = policy;
 	}
 
 	@Override protected Nothing process() {
@@ -39,7 +48,7 @@ public final class AssayScoringTask extends AbstractLibraryScoringTask {
 		for (ScoredPSM candidate : candidates) scored.add(AssayCandidateTracker.CandidateKey.of(candidate.getLibraryEntry()));
 		var missing = new ArrayList<LibraryEntry>();
 		for (LibraryEntry entry : entries) if (!scored.contains(AssayCandidateTracker.CandidateKey.of(entry))) missing.add(entry);
-		if (!missing.isEmpty()) score(missing, true, candidates);
+		if (policy.force && !missing.isEmpty()) score(missing, true, candidates);
 		// Intermediate task queues are private. Only the combined candidate set enters the output queue.
 		var result = new TDCPeptideScoringResult();
 		for (ScoredPSM candidate : candidates) result.addStripe(candidate.getLibraryEntry(), candidate.getPrimaryScore(),
@@ -56,6 +65,6 @@ public final class AssayScoringTask extends AbstractLibraryScoringTask {
 				new LinkedBlockingQueue<>(), parameters, observed -> {
 					tracker.scored(row, observed, forced);
 					candidates.addAll(observed);
-				}, new Range(-Float.MAX_VALUE, Float.MAX_VALUE), forced).call();
+				}, policy.bounds(row.window()), forced).call();
 	}
 }

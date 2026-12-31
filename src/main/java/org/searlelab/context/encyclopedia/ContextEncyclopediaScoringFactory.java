@@ -5,6 +5,7 @@ import java.util.HashSet;
 import java.util.Collections;
 import org.searlelab.context.xic.AssayCandidateTracker;
 import org.searlelab.context.xic.AssayScoringTask;
+import org.searlelab.context.xic.StudyAssayPolicy;
 import org.searlelab.msrawjava.io.StripeFileInterface;
 import edu.washington.gs.maccoss.encyclopedia.utils.Nothing;
 import java.util.concurrent.BlockingQueue;
@@ -25,6 +26,7 @@ public class ContextEncyclopediaScoringFactory extends EncyclopediaTwoScoringFac
 	private final CandidateDiagnosticWriter diagnosticWriter;
 	private final AssayCandidateTracker assays;
 	private final StripeFileInterface raw;
+	private final StudyAssayPolicy policy = StudyAssayPolicy.current();
 	private final HashSet<Integer> dispatchedRows = new HashSet<>();
 	private java.util.List<AssayCandidateTracker.Detection> detections;
 	private edu.washington.gs.maccoss.encyclopedia.filereaders.LibraryInterface assaySupplement;
@@ -60,10 +62,26 @@ public class ContextEncyclopediaScoringFactory extends EncyclopediaTwoScoringFac
 				var canonicalWindow = new org.searlelab.context.datastructures.IsolationWindow(row.correctedSequence(),
 						window.getTargetMz(), window.getCharge(), window.getRtMin(), window.getRtMax(), window.isDecoy());
 				if (org.searlelab.context.xic.AssayXicExtractor.referenceProblem(canonicalWindow, entries.get(0), parameters) != null) continue;
-				// Use the same processing-range scans and precursor map as background scoring.
-				tasks.add(new AssayScoringTask(scorer, entries, stripes, precursorIsolationRange, dutyCycle,
-						precursors, resultsQueue, parameters, assays, row,
-						diagnosticWriter == null ? null : diagnosticWriter::accept));
+				// Fix isolation range and entries; restrict both MS2 and MS1 before any scoring.
+                var selected = policy.fullGradient ? stripes : policy.select(stripes, window);
+                var selectedPrecursors = precursors;
+                if (!policy.fullGradient) {
+                    try {
+                        var ms1 = raw.getPrecursors(window.getRtMin(), window.getRtMax());
+                        ms1.removeIf(scan -> !policy.bounds(window).contains(scan.getScanStartTime()));
+                        selectedPrecursors = new PrecursorScanMap(ms1);
+                    } catch (java.io.IOException | java.sql.SQLException | java.util.zip.DataFormatException e) {
+                        throw new IllegalStateException("Cannot read scheduled precursors for row " + row.number(), e);
+                    }
+                }
+                var scanIds = selected.stream().map(scan -> scan.getSpectrumIndex() + "@" + scan.getScanStartTime())
+                        .collect(java.util.stream.Collectors.joining(","));
+                System.out.println("STUDY_ASSAY_SCANS\t" + policy + "\t" + row.number() + "\t"
+                        + window.getRtMin() + "\t" + window.getRtMax() + "\t" + stripes.size() + "\t"
+                        + selected.size() + "\t" + scanIds);
+                tasks.add(new AssayScoringTask(scorer, entries, selected, precursorIsolationRange, dutyCycle,
+                        selectedPrecursors, resultsQueue, parameters, assays, row,
+                        diagnosticWriter == null ? null : diagnosticWriter::accept, policy));
 			}
 			return new AbstractLibraryScoringTask(scorer, entries, stripes, precursors, resultsQueue, parameters) {
 				@Override protected Nothing process() {
@@ -109,7 +127,7 @@ public class ContextEncyclopediaScoringFactory extends EncyclopediaTwoScoringFac
 					window.getTargetMz(), window.getCharge(), window.getRtMin(), window.getRtMax(), window.isDecoy());
 			String problem = org.searlelab.context.xic.AssayXicExtractor.referenceProblem(canonicalWindow, reference, parameters);
 			if (reference == null) problem = referenceFailures.getOrDefault(row.correctedSequence() + "|" + window.getCharge(), problem);
-			int scans = problem == null ? org.searlelab.context.xic.AssayXicExtractor.readFragments(raw, window).size() : 0;
+			int scans = problem == null ? policy.select(org.searlelab.context.xic.AssayXicExtractor.readFragments(raw, window), window).size() : 0;
 			if (problem == null && scans > 0 && !dispatchedRows.contains(row.number())) {
 				var range = raw.getRanges().keySet().stream()
 						.filter(r -> r.contains((float) window.getTargetMz()) && Float.isFinite(raw.getRanges().get(r).getAverageDutyCycle())
