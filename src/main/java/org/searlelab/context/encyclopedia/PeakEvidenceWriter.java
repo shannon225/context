@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import java.util.zip.GZIPOutputStream;
 import org.searlelab.context.xic.StudyAssayPolicy;
+import org.searlelab.context.xic.StudyAssayPolicy.AdmissionRule;
 import org.searlelab.msrawjava.model.FragmentScan;
 import org.searlelab.msrawjava.model.Range;
 import edu.washington.gs.maccoss.encyclopedia.datastructures.LibraryEntry;
@@ -27,8 +28,10 @@ public final class PeakEvidenceWriter implements AutoCloseable {
         ledger=open(file,".peaks.tsv.gz");
         try { traces=open(file,".traces.tsv.gz"); }
         catch (IOException e) { ledger.close(); throw e; }
-        try { admissions=StudyAssayPolicy.current().nativeAdmission() ? open(file,".admission.tsv.gz") : null; }
-        catch (IOException e) { traces.close(); ledger.close(); throw e; }
+        try {
+            admissions = StudyAssayPolicy.current().admissionRule == AdmissionRule.RAW_POSITIVE_FRAGMENTS
+                    ? open(file,".admission.tsv.gz") : null;
+        } catch (IOException e) { traces.close(); ledger.close(); throw e; }
         if (admissions!=null) admissions.write("assay_row\tsequence\tcharge\tlabel\tfraction\twindow_start\twindow_stop\tscan\tapex_s\tpass\tordinal\tcorrelated\tcontext_min\tcontext_admit\traw_positive_at_center\tnative_min\tnative_admit\ttarget_sequence\n");
         ledger.write("candidate\tassay_row\twinner_order\tsequence\tcharge\tfraction\twindow_start\twindow_stop\tscan\tapex_s\tpath\tprimary\t"
                 +PeptideCentricSupportEvidence.header()+"\n");

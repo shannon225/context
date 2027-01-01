@@ -9,6 +9,7 @@ import java.util.function.Consumer;
 
 import org.searlelab.context.xic.AssayCandidateTracker;
 import org.searlelab.context.xic.StudyAssayPolicy;
+import org.searlelab.context.xic.StudyAssayPolicy.AdmissionRule;
 import org.searlelab.msrawjava.model.FragmentScan;
 import org.searlelab.msrawjava.model.Range;
 import org.searlelab.msrawjava.model.Spectrum;
@@ -58,7 +59,7 @@ public class EncyclopediaTwoPointOneScoringTask extends AbstractLibraryScoringTa
 	private final Range precursorIsolationRange;
 	private final Consumer<java.util.List<ScoredPSM>> diagnosticSink;
 	private final Range assayWindow;
-	private final boolean retainWeakAssayCandidate;
+	private final boolean forcedPass;
 	private final StudyAssayPolicy policy;
 	private final AssayCandidateTracker.Row assayRow;
 	private final PeakEvidenceWriter audit;
@@ -92,16 +93,16 @@ public class EncyclopediaTwoPointOneScoringTask extends AbstractLibraryScoringTa
 			ArrayList<FragmentScan> stripes, Range precursorIsolationRange, float dutyCycle,
 			PrecursorScanMap precursors, BlockingQueue<AbstractScoringResult> resultsQueue,
 			SearchParameters parameters, Consumer<java.util.List<ScoredPSM>> diagnosticSink,
-			Range assayWindow, boolean retainWeakAssayCandidate) {
+			Range assayWindow, boolean forcedPass) {
 		this(scorer, entries, stripes, precursorIsolationRange, dutyCycle, precursors, resultsQueue,
-				parameters, diagnosticSink, assayWindow, retainWeakAssayCandidate, StudyAssayPolicy.RT3, null, null);
+				parameters, diagnosticSink, assayWindow, forcedPass, StudyAssayPolicy.DEFAULT, null, null);
 	}
 
 	public EncyclopediaTwoPointOneScoringTask(PSMScorer scorer, ArrayList<LibraryEntry> entries,
 			ArrayList<FragmentScan> stripes, Range precursorIsolationRange, float dutyCycle,
 			PrecursorScanMap precursors, BlockingQueue<AbstractScoringResult> resultsQueue,
 			SearchParameters parameters, Consumer<java.util.List<ScoredPSM>> diagnosticSink,
-			Range assayWindow, boolean retainWeakAssayCandidate,
+			Range assayWindow, boolean forcedPass,
 			StudyAssayPolicy policy, AssayCandidateTracker.Row assayRow, PeakEvidenceWriter audit) {
 		super(scorer, entries, stripes, precursors, resultsQueue, parameters);
 		this.audit=audit;
@@ -111,7 +112,7 @@ public class EncyclopediaTwoPointOneScoringTask extends AbstractLibraryScoringTa
 		this.precursorIsolationRange=new Range(precursorIsolationRange.getStart(), precursorIsolationRange.getStop());
 		this.diagnosticSink=diagnosticSink;
 		this.assayWindow=assayWindow;
-		this.retainWeakAssayCandidate=retainWeakAssayCandidate;
+		this.forcedPass=forcedPass;
 		if (assayWindow != null && (!Float.isFinite(dutyCycle) || dutyCycle <= 0)) {
 			throw new IllegalArgumentException("Assay scoring requires a finite positive duty cycle");
 		}
@@ -192,7 +193,7 @@ public class EncyclopediaTwoPointOneScoringTask extends AbstractLibraryScoringTa
 				}
 			}
 			if (predictedTargets.isEmpty()) {
-				if (policy.nativeAdmission()) throw new IllegalStateException(
+				if (policy.admissionRule == AdmissionRule.RAW_POSITIVE_FRAGMENTS) throw new IllegalStateException(
 						"No scoring ions for study entry " + entry.getPeptideModSeq());
 				continue;
 			}
@@ -402,7 +403,7 @@ public class EncyclopediaTwoPointOneScoringTask extends AbstractLibraryScoringTa
 						}
 					}
 					
-					if (assayWindow != null || policy.nativeAdmission()) {
+					if (assayWindow != null || policy.admissionRule == AdmissionRule.RAW_POSITIVE_FRAGMENTS) {
 						for (float value : auxScoreArray) {
 							if (!Float.isFinite(value)) throw new IllegalStateException(
 									"Nonfinite " + (assayWindow == null ? "background" : "assay") + " feature for " + entry.getPeptideModSeq() + " at " + stripe.getScanStartTime());
@@ -410,7 +411,7 @@ public class EncyclopediaTwoPointOneScoringTask extends AbstractLibraryScoringTa
 					}
 					if (bestStripe==null || score > bestScore) {
 						bestStripe=stripe;
-						if (evidence!=null && assayWindow!=null && retainWeakAssayCandidate)
+						if (evidence!=null && assayWindow!=null && forcedPass)
 							bestPeak=PeakEvidenceResult.capture(data, localRetentionTimes, scans, index, lowerWindow,
 								signal.extracted(), signal.processed(), precursorIsolationRange, true, assayWindow!=null, ions, kept, chromatogramList, parameters);
 						bestAuxScores=auxScoreArray;
@@ -425,13 +426,13 @@ public class EncyclopediaTwoPointOneScoringTask extends AbstractLibraryScoringTa
 					consideredPeaks++;
 					
 					// Keep the correlated-ion feature above unchanged for both admission rules.
-					if (policy.nativeAdmission()) {
+					if (policy.admissionRule == AdmissionRule.RAW_POSITIVE_FRAGMENTS) {
 						int raw=PeakEvidenceResult.rawPositive(signal.extracted()[index]);
 						int minimum=parameters.getPeptideCentricAdmissionMinimum(true);
 						if (audit!=null) audit.admission(assayRow==null ? 0 : assayRow.number(),
 								assayRow==null ? entries.get(0).getPeptideModSeq() : assayRow.correctedSequence(),
 								entry, precursorIsolationRange, stripe,
-								retainWeakAssayCandidate, consideredPeaks, numPeaksWithGoodCorrelation,
+								forcedPass, consideredPeaks, numPeaksWithGoodCorrelation,
 								parameters.getMinNumOfQuantitativePeaks(), raw, minimum);
 						if (raw<minimum) continue;
 					} else if (numPeaksWithGoodCorrelation<parameters.getMinNumOfQuantitativePeaks()) continue;
@@ -463,9 +464,9 @@ public class EncyclopediaTwoPointOneScoringTask extends AbstractLibraryScoringTa
 				}
 			}
 			
-			if (policy.nativeAdmission() && consideredPeaks==0) throw new IllegalStateException(
+			if (policy.admissionRule == AdmissionRule.RAW_POSITIVE_FRAGMENTS && consideredPeaks==0) throw new IllegalStateException(
 					"No admission decision for study entry " + entry.getPeptideModSeq());
-			if (assayWindow != null && retainWeakAssayCandidate && identifiedPeaks == 0 && bestStripe != null) {
+			if (assayWindow != null && forcedPass && identifiedPeaks == 0 && bestStripe != null) {
 				result.addStripe(entry, bestScore, bestAuxScores, bestDeltaPrecursor, bestDeltaFragment, bestStripe);
 				if (evidence!=null) evidence.attach(bestPeak);
 			}
@@ -500,7 +501,8 @@ public class EncyclopediaTwoPointOneScoringTask extends AbstractLibraryScoringTa
 			}
 
 			// Preserve extraction before the processed matrix replaces allSqrtIntensities below.
-			float[][] extracted=(policy.nativeAdmission() || PeakEvidenceResult.enabled())?allSqrtIntensities:null;
+			float[][] extracted=(policy.admissionRule == AdmissionRule.RAW_POSITIVE_FRAGMENTS || PeakEvidenceResult.enabled())
+					? allSqrtIntensities : null;
 			float[][] transposeChromatograms=General.transposeMatrix(allSqrtIntensities);
 			float[][] transposeNormalizedChromatograms=new float[transposeChromatograms.length][];
 

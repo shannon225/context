@@ -6,6 +6,8 @@ import java.util.Collections;
 import org.searlelab.context.xic.AssayCandidateTracker;
 import org.searlelab.context.xic.AssayScoringTask;
 import org.searlelab.context.xic.StudyAssayPolicy;
+import org.searlelab.context.xic.StudyAssayPolicy.AdmissionRule;
+import org.searlelab.context.xic.StudyAssayPolicy.SearchScope;
 import org.searlelab.msrawjava.io.StripeFileInterface;
 import edu.washington.gs.maccoss.encyclopedia.utils.Nothing;
 import java.util.concurrent.BlockingQueue;
@@ -79,9 +81,10 @@ public class ContextEncyclopediaScoringFactory extends EncyclopediaTwoScoringFac
 						window.getTargetMz(), window.getCharge(), window.getRtMin(), window.getRtMax(), window.isDecoy());
 				if (org.searlelab.context.xic.AssayXicExtractor.referenceProblem(canonicalWindow, entries.get(0), parameters) != null) continue;
 				// Fix isolation range and entries; restrict both MS2 and MS1 before any scoring.
-                var selected = policy.fullGradient ? stripes : policy.select(stripes, window);
+                boolean scheduled = policy.searchScope == SearchScope.SCHEDULED;
+                var selected = scheduled ? policy.select(stripes, window) : stripes;
                 var selectedPrecursors = precursors;
-                if (!policy.fullGradient) {
+                if (scheduled) {
                     try {
                         var ms1 = raw.getPrecursors(window.getRtMin(), window.getRtMax());
                         ms1.removeIf(scan -> !policy.bounds(window).contains(scan.getScanStartTime()));
@@ -176,7 +179,7 @@ public class ContextEncyclopediaScoringFactory extends EncyclopediaTwoScoringFac
 	}
 
 	void requireStudyStrategy(EncyclopediaTwoDecoyStrategy strategy) {
-		if (policy.nativeAdmission() && (!strategy.usesPredictedDecoys()
+		if (policy.admissionRule == AdmissionRule.RAW_POSITIVE_FRAGMENTS && (!strategy.usesPredictedDecoys()
 				|| strategy.getAssessment().getAmbiguousTargetCount()!=0)) {
 			throw new IllegalStateException("Study admission requires unambiguous predicted search-decoy assignments");
 		}

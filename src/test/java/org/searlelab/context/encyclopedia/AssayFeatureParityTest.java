@@ -206,11 +206,11 @@ public class AssayFeatureParityTest {
                         var decoy = tracker.evidence(row,f.decoy);
                         assertEquals(targets>0,target.searched());
                         assertEquals(decoys>0,decoy.searched());
-                        assertEquals(arm.force && targets==0,target.forced());
-                        assertEquals(arm.force && decoys==0,decoy.forced());
-                        assertEquals(arm.force || targets+decoys>0,result.hasScoredResults());
+                        assertEquals(arm.allowForcedExtraction && targets==0,target.forced());
+                        assertEquals(arm.allowForcedExtraction && decoys==0,decoy.forced());
+                        assertEquals(arm.allowForcedExtraction || targets+decoys>0,result.hasScoredResults());
                         assertEquals(result.size(),(target.retained()?1:0)+(decoy.retained()?1:0));
-                        if (!arm.force && targets!=decoys) assertEquals(targets==0,result.getEntry().isDecoy());
+                        if (!arm.allowForcedExtraction && targets!=decoys) assertEquals(targets==0,result.getEntry().isDecoy());
                         if (bg.hasScoredResults()) {
                             assertEquals(bg.getEntry().isDecoy(),result.getEntry().isDecoy());
                             assertEquals(bg.getScoredMSMS().getMSMS().getSpectrumIndex(),result.getScoredMSMS().getMSMS().getSpectrumIndex());
@@ -417,8 +417,8 @@ public class AssayFeatureParityTest {
             assertEquals("DETECTED", tracker.detection(row, null, scans.size()).status());
             assertNotEquals(tracker.evidence(row, target).retained(), tracker.evidence(row, decoy).retained());
             // Same actual scans and normal scoring; only the missing-candidate fallback differs.
-            for (var policy : new org.searlelab.context.xic.StudyAssayPolicy[]{
-                    org.searlelab.context.xic.StudyAssayPolicy.RT1, org.searlelab.context.xic.StudyAssayPolicy.RT2}) {
+            for (var policy : List.of(StudyAssayPolicy.SCHEDULED_WITHOUT_FORCED_EXTRACTION,
+                    StudyAssayPolicy.SCHEDULED_WITH_FORCED_EXTRACTION)) {
                 var bounded = new AssayCandidateTracker(List.of(new IsolationWindow("PEPTIDEK", 500,
                         (byte) 2, 100, 180, false)), p);
                 var boundedRow = bounded.rows().get(0);
@@ -428,13 +428,13 @@ public class AssayFeatureParityTest {
                         new PrecursorScanMap(new ArrayList<>()), boundedQueue, p, bounded, boundedRow, null, policy).call();
                 assertTrue(bounded.evidence(boundedRow, searched).searched());
                 assertFalse(bounded.evidence(boundedRow, searched).forced());
-                assertEquals(policy.force, bounded.evidence(boundedRow, forced).forced());
+                assertEquals(policy.allowForcedExtraction, bounded.evidence(boundedRow, forced).forced());
                 assertEquals(1, boundedQueue.size());
                 if (PeakEvidenceResult.enabled()) {
                     var output=(PeakEvidenceResult)boundedQueue.remove();
                     assertEquals(1,output.size());
                     assertNotNull(output.require(output.getGoodMSMSCandidates().get(0)));
-                    assertEquals(policy.force,output.admitted().stream().anyMatch(c -> output.require(c).fallback()));
+                    assertEquals(policy.allowForcedExtraction,output.admitted().stream().anyMatch(c -> output.require(c).fallback()));
                     for (var c : output.admitted()) {
                         var evidence=output.require(c);
                         assertFalse(evidence.support().toTSV("fixture", c.getLibraryEntry().isDecoy()).isEmpty());

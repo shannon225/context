@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.searlelab.context.xic.StudyAssayPolicy.AdmissionRule;
 import edu.washington.gs.maccoss.encyclopedia.algorithms.ScoredPSM;
 import edu.washington.gs.maccoss.encyclopedia.datastructures.LibraryEntry;
 import edu.washington.gs.maccoss.encyclopedia.datastructures.SearchParameters;
@@ -52,10 +53,11 @@ public final class AssayCandidateTracker {
 		return evidence.get(row.number()).getOrDefault(CandidateKey.of(candidate), new Evidence(false, false, false));
 	}
 	public synchronized Detection detection(Row row, String problem, int scans, StudyAssayPolicy policy) {
-		if (policy.nativeAdmission() && problem == null && scans > 0 && !completed.get(row.number())) {
+		if (policy.admissionRule == AdmissionRule.RAW_POSITIVE_FRAGMENTS
+				&& problem == null && scans > 0 && !completed.get(row.number())) {
 			throw new IllegalStateException("Paired study search incomplete for assay row " + row.number());
 		}
-		return detection(row, problem, scans, policy.force);
+		return detection(row, problem, scans, policy.allowForcedExtraction);
 	}
 
 	/** Only the assay target's evidence determines detection, never its matched search decoy. */

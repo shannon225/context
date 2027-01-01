@@ -11,6 +11,7 @@ import java.util.function.Consumer;
 import org.searlelab.context.encyclopedia.EncyclopediaTwoPointOneScoringTask;
 import org.searlelab.msrawjava.model.FragmentScan;
 import org.searlelab.msrawjava.model.Range;
+import org.searlelab.context.xic.StudyAssayPolicy.AdmissionRule;
 import edu.washington.gs.maccoss.encyclopedia.algorithms.*;
 import edu.washington.gs.maccoss.encyclopedia.datastructures.LibraryEntry;
 import edu.washington.gs.maccoss.encyclopedia.datastructures.PrecursorScanMap;
@@ -32,7 +33,7 @@ public final class AssayScoringTask extends AbstractLibraryScoringTask {
             BlockingQueue<AbstractScoringResult> queue, SearchParameters parameters,
             AssayCandidateTracker tracker, AssayCandidateTracker.Row row, Consumer<List<ScoredPSM>> diagnostics) {
         this(scorer, entries, stripes, isolationRange, dutyCycle, precursors, queue, parameters,
-                tracker, row, diagnostics, StudyAssayPolicy.RT3);
+                tracker, row, diagnostics, StudyAssayPolicy.DEFAULT);
     }
 
 	public AssayScoringTask(PSMScorer scorer, ArrayList<LibraryEntry> entries, ArrayList<FragmentScan> stripes,
@@ -56,7 +57,7 @@ public final class AssayScoringTask extends AbstractLibraryScoringTask {
 	}
 
 	@Override protected Nothing process() {
-		if (policy.nativeAdmission() && stripes.isEmpty()) return Nothing.NOTHING;
+		if (policy.admissionRule == AdmissionRule.RAW_POSITIVE_FRAGMENTS && stripes.isEmpty()) return Nothing.NOTHING;
 		var candidates = new ArrayList<ScoredPSM>();
 		var observedPeaks = new java.util.IdentityHashMap<ScoredPSM, PeakEvidenceResult.Peak>();
 		score(entries, false, candidates, observedPeaks);
@@ -64,7 +65,7 @@ public final class AssayScoringTask extends AbstractLibraryScoringTask {
 		for (ScoredPSM candidate : candidates) scored.add(AssayCandidateTracker.CandidateKey.of(candidate.getLibraryEntry()));
 		var missing = new ArrayList<LibraryEntry>();
 		for (LibraryEntry entry : entries) if (!scored.contains(AssayCandidateTracker.CandidateKey.of(entry))) missing.add(entry);
-		if (policy.force && !missing.isEmpty()) score(missing, true, candidates, observedPeaks);
+		if (policy.allowForcedExtraction && !missing.isEmpty()) score(missing, true, candidates, observedPeaks);
 		// Intermediate task queues are private. Only the combined candidate set enters the output queue.
 		var peaks = PeakEvidenceResult.enabled() ? new PeakEvidenceResult(row.number()) : null;
 		TDCPeptideScoringResult result = peaks==null ? new TDCPeptideScoringResult() : peaks;
@@ -80,17 +81,17 @@ public final class AssayScoringTask extends AbstractLibraryScoringTask {
 		return Nothing.NOTHING;
 	}
 
-	private void score(ArrayList<LibraryEntry> selected, boolean forced, ArrayList<ScoredPSM> candidates,
+	private void score(ArrayList<LibraryEntry> selected, boolean forcedPass, ArrayList<ScoredPSM> candidates,
 			java.util.IdentityHashMap<ScoredPSM, PeakEvidenceResult.Peak> observedPeaks) {
 		var queue = new LinkedBlockingQueue<AbstractScoringResult>();
 		int first = candidates.size();
 		new EncyclopediaTwoPointOneScoringTask(scorer, selected, stripes, isolationRange, dutyCycle, precursors,
 				queue, parameters, observed -> {
-					tracker.scored(row, observed, forced);
+					tracker.scored(row, observed, forcedPass);
 					candidates.addAll(observed);
-				}, policy.bounds(row.window()), forced, policy, row, audit).call();
+				}, policy.bounds(row.window()), forcedPass, policy, row, audit).call();
 		var completed = queue.poll();
-		if (policy.nativeAdmission() && completed == null)
+		if (policy.admissionRule == AdmissionRule.RAW_POSITIVE_FRAGMENTS && completed == null)
 			throw new IllegalStateException("Incomplete study scoring for assay row " + row.number());
 		if (completed instanceof PeakEvidenceResult source) {
 			for (var candidate : candidates.subList(first, candidates.size()))
