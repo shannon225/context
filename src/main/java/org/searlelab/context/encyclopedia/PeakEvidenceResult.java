@@ -29,12 +29,17 @@ public final class PeakEvidenceResult extends TDCPeptideScoringResult {
     }
     List<ScoredPSM> admitted() { return Collections.unmodifiableList(admitted); }
 
+    static int rawPositive(float[] intensities) {
+        int count = 0;
+        for (float intensity : intensities) if (intensity > 0) count++;
+        return count;
+    }
+
     static Peak capture(TransitionRefinementData data, float[] times, List<FragmentScan> scans,
             int index, int lower, float[][] extracted, float[][] processed, Range isolation,
             boolean fallback, boolean assay, FragmentIon[] ions, List<Integer> kept,
             ArrayList<float[]> curves, SearchParameters params) {
-        int count = 0;
-        for (float intensity : extracted[index]) if (intensity > 0) count++;
+        int count = rawPositive(extracted[index]);
         float center = scans.get(index).getScanStartTime();
         var support = PeptideCentricSupportEvidence.from(data, times, center, count, processed, index);
         // Native refinement returns empty arrays for a forced candidate with no fragment signal.

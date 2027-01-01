@@ -23,6 +23,7 @@ public final class AssayCandidateTracker {
 	}
 	public record Detection(String status, String reason) {}
 	private final List<Row> rows;
+	private final java.util.BitSet completed = new java.util.BitSet();
 	private final Map<CandidateKey, List<Row>> byTarget = new HashMap<>();
 	private final Map<Integer, Map<CandidateKey, Evidence>> evidence = new HashMap<>();
 
@@ -50,6 +51,13 @@ public final class AssayCandidateTracker {
 	public synchronized Evidence evidence(Row row, LibraryEntry candidate) {
 		return evidence.get(row.number()).getOrDefault(CandidateKey.of(candidate), new Evidence(false, false, false));
 	}
+	public synchronized Detection detection(Row row, String problem, int scans, StudyAssayPolicy policy) {
+		if (policy.nativeAdmission() && problem == null && scans > 0 && !completed.get(row.number())) {
+			throw new IllegalStateException("Paired study search incomplete for assay row " + row.number());
+		}
+		return detection(row, problem, scans, policy.force);
+	}
+
 	/** Only the assay target's evidence determines detection, never its matched search decoy. */
 	public synchronized Detection detection(Row row, String referenceProblem, int applicableScans) {
         return detection(row, referenceProblem, applicableScans, true);
@@ -91,5 +99,6 @@ public final class AssayCandidateTracker {
 			if (previous == null || !previous.scored()) throw new IllegalStateException("Unobserved retained assay candidate");
 			evidence.get(row.number()).put(key, new Evidence(previous.searched(), previous.forced(), true));
 		}
+		completed.set(row.number());
 	}
 }

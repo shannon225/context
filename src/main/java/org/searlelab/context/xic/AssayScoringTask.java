@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import org.searlelab.context.encyclopedia.PeakEvidenceResult;
+import org.searlelab.context.encyclopedia.PeakEvidenceWriter;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.function.Consumer;
@@ -24,6 +25,7 @@ public final class AssayScoringTask extends AbstractLibraryScoringTask {
 	private final float dutyCycle;
 	private final Consumer<List<ScoredPSM>> diagnostics;
 	private final StudyAssayPolicy policy;
+	private final PeakEvidenceWriter audit;
 
     public AssayScoringTask(PSMScorer scorer, ArrayList<LibraryEntry> entries, ArrayList<FragmentScan> stripes,
             Range isolationRange, float dutyCycle, PrecursorScanMap precursors,
@@ -37,12 +39,24 @@ public final class AssayScoringTask extends AbstractLibraryScoringTask {
 			Range isolationRange, float dutyCycle, PrecursorScanMap precursors,
 			BlockingQueue<AbstractScoringResult> queue, SearchParameters parameters,
 			AssayCandidateTracker tracker, AssayCandidateTracker.Row row, Consumer<List<ScoredPSM>> diagnostics, StudyAssayPolicy policy) {
+		this(scorer, entries, stripes, isolationRange, dutyCycle, precursors, queue, parameters,
+				tracker, row, diagnostics, policy, null);
+	}
+
+	public AssayScoringTask(PSMScorer scorer, ArrayList<LibraryEntry> entries, ArrayList<FragmentScan> stripes,
+			Range isolationRange, float dutyCycle, PrecursorScanMap precursors,
+			BlockingQueue<AbstractScoringResult> queue, SearchParameters parameters,
+			AssayCandidateTracker tracker, AssayCandidateTracker.Row row, Consumer<List<ScoredPSM>> diagnostics, StudyAssayPolicy policy,
+			PeakEvidenceWriter audit) {
 		super(scorer, entries, stripes, precursors, queue, parameters);
+		policy.requirePair(entries);
+		this.audit = audit;
 		this.tracker = tracker; this.row = row; this.isolationRange = isolationRange;
 		this.dutyCycle = dutyCycle; this.diagnostics = diagnostics; this.policy = policy;
 	}
 
 	@Override protected Nothing process() {
+		if (policy.nativeAdmission() && stripes.isEmpty()) return Nothing.NOTHING;
 		var candidates = new ArrayList<ScoredPSM>();
 		var observedPeaks = new java.util.IdentityHashMap<ScoredPSM, PeakEvidenceResult.Peak>();
 		score(entries, false, candidates, observedPeaks);
@@ -74,8 +88,11 @@ public final class AssayScoringTask extends AbstractLibraryScoringTask {
 				queue, parameters, observed -> {
 					tracker.scored(row, observed, forced);
 					candidates.addAll(observed);
-				}, policy.bounds(row.window()), forced).call();
-		if (queue.poll() instanceof PeakEvidenceResult source) {
+				}, policy.bounds(row.window()), forced, policy, row, audit).call();
+		var completed = queue.poll();
+		if (policy.nativeAdmission() && completed == null)
+			throw new IllegalStateException("Incomplete study scoring for assay row " + row.number());
+		if (completed instanceof PeakEvidenceResult source) {
 			for (var candidate : candidates.subList(first, candidates.size()))
 				observedPeaks.put(candidate, source.require(candidate));
 		}

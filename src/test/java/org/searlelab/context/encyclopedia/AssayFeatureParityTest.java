@@ -11,6 +11,11 @@ import java.util.Optional;
 import java.util.concurrent.LinkedBlockingQueue;
 
 import org.junit.Test;
+import edu.washington.gs.maccoss.encyclopedia.algorithms.library.EncyclopediaTwoDecoyStrategy;
+import edu.washington.gs.maccoss.encyclopedia.filereaders.MatchedDecoyAssessment;
+import org.searlelab.context.xic.StudyAssayPolicy;
+import edu.washington.gs.maccoss.encyclopedia.algorithms.library.PeptideCentricScoringResult;
+import edu.washington.gs.maccoss.encyclopedia.algorithms.library.PeptideCentricSupportEvidence;
 import org.searlelab.context.datastructures.IsolationWindow;
 import org.searlelab.context.xic.AssayCandidateTracker;
 import org.searlelab.msrawjava.io.StripeFileInterface;
@@ -28,6 +33,283 @@ import edu.washington.gs.maccoss.encyclopedia.utils.massspec.FragmentIon;
 import edu.washington.gs.maccoss.encyclopedia.utils.massspec.PeptideUtils;
 
 public class AssayFeatureParityTest {
+    // Same ion selection and scan spacing as the original PEPTIDEK parity fixture below.
+    private static final class AdmissionFixture {
+        final edu.washington.gs.maccoss.encyclopedia.datastructures.SearchParameters p =
+                SearchParameterParser.getDefaultParametersObject();
+        final EncyclopediaTwoScoringFactory nativeFactory = new EncyclopediaTwoScoringFactory(p);
+        final Range range = new Range(499,501);
+        final ArrayList<FragmentScan> scans = new ArrayList<>();
+        final ArrayList<PrecursorScan> ms1 = new ArrayList<>();
+        final LibraryEntry target = entry("PEPTIDEK", false);
+        final LibraryEntry decoy = entry("WWWWWWWWWWK", true);
+
+        LibraryEntry entry(String sequence, boolean reverse) {
+            var ions = Arrays.stream(PeptideUtils.getPeptideModel(sequence, p.getAAConstants())
+                    .getPrimaryIonObjects(p.getFragType(), (byte) 2, true))
+                    .filter(ion -> ion.getMass() > 250).limit(8).toArray(FragmentIon[]::new);
+            var masses = FragmentIon.getMasses(ions);
+            Arrays.sort(masses);
+            float[] predicted = new float[masses.length];
+            Arrays.fill(predicted, 1);
+            return new LibraryEntry("synthetic", new HashSet<>(), 500, (byte) 2, sequence, 1,
+                    140, 1, masses, predicted, Optional.empty(), p.getAAConstants()) {
+                @Override public boolean isDecoy() { return reverse; }
+            };
+        }
+
+        AdmissionFixture(int targetIons, int decoyIons, int center, boolean discordant) {
+            this(targetIons,decoyIons,center,discordant,false);
+        }
+
+        AdmissionFixture(int targetIons, int decoyIons, int center, boolean discordant, boolean impulse) {
+            double[] masses = java.util.stream.DoubleStream.concat(
+                    Arrays.stream(target.getMassArray()).limit(targetIons),
+                    Arrays.stream(decoy.getMassArray()).limit(decoyIons)).distinct().sorted().toArray();
+            for (int i=0; i<81; i++) {
+                float value = impulse && i!=center ? 0 : (float) Math.exp(-Math.pow(i-center,2)/64.0);
+                float[] signal = new float[masses.length];
+                Arrays.fill(signal, value);
+                if (discordant) signal[2] = (float) Math.exp(-Math.pow(i-center-16,2)/64.0);
+                scans.add(new FragmentScan("synthetic","scan"+i,i,500,100+i,1,null,
+                        499,501,masses,signal,new float[masses.length],(byte)2,100,2000));
+                ms1.add(new PrecursorScan("ms1"+i,i,100+i,1,100,2000,null,
+                        new double[]{500,500.5016774},new float[]{value,value/2},null));
+            }
+        }
+
+        AbstractScoringResult score(String arm) {
+            var queue = new LinkedBlockingQueue<AbstractScoringResult>();
+            var entries = new ArrayList<>(List.of(target));
+            var scorer = nativeFactory.getLibraryScorer(null);
+            var precursors = new PrecursorScanMap(ms1);
+            if (arm.startsWith("native")) {
+                nativeFactory.getScoringTask(scorer, entries, scans, range, 1, precursors, queue, arm.equals("native")).call();
+            } else {
+                new EncyclopediaTwoPointOneScoringTask(scorer,entries,scans,range,1,precursors,queue,p,
+                        null,new Range(100,180),false,StudyAssayPolicy.resolve(arm),null,null).call();
+            }
+            return queue.remove();
+        }
+    }
+
+    @Test public void nativeMainPassMatchesRawAdmissionAtThresholdAndEdges() {
+        for (int center : new int[]{40,0,80}) {
+            for (int count : new int[]{2,3,4}) {
+                var f = new AdmissionFixture(count,0,center,false);
+                assertEquals(3,f.p.getPeptideCentricAdmissionMinimum(true));
+                var expected = (PeptideCentricScoringResult) f.score("native");
+                var actual = f.score("PC2");
+                System.out.println("FIXTURE center="+center+" raw="+count+" native="+expected.hasScoredResults()
+                        +" PC2="+actual.hasScoredResults());
+                assertEquals(count>=3,expected.hasScoredResults());
+                assertEquals(expected.hasScoredResults(),actual.hasScoredResults());
+                if (expected.hasScoredResults()) {
+                    var winner = expected.getGoodMSMSCandidates().get(0);
+                    var candidate = actual.getGoodMSMSCandidates().get(0);
+                    assertEquals(winner.getMSMS().getSpectrumIndex(),candidate.getMSMS().getSpectrumIndex());
+                    System.out.println("FIXTURE selected scan="+candidate.getMSMS().getSpectrumIndex()
+                            +" primary="+candidate.getPrimaryScore());
+                    assertEquals(winner.getPrimaryScore(),candidate.getPrimaryScore(),0);
+                    int raw = Arrays.asList(PeptideCentricSupportEvidence.header().split("\t")).indexOf("raw_positive_at_center");
+                    assertEquals(count,Integer.parseInt(expected.getSupport(winner).toTSV("test",false).split("\t")[raw]));
+                }
+            }
+        }
+    }
+
+    @Test public void exactZeroFlanksCannotQualifyOnAZeroScoreTie() {
+        for (int center : new int[]{0,80}) {
+            var f = new AdmissionFixture(3,0,center,false,true);
+            var expected = f.score("native");
+            var actual = f.score("PC2");
+            assertEquals(expected.hasScoredResults(),actual.hasScoredResults());
+            if (actual.hasScoredResults()) {
+                assertEquals(center,expected.getScoredMSMS().getMSMS().getSpectrumIndex());
+                assertEquals(center,actual.getScoredMSMS().getMSMS().getSpectrumIndex());
+            }
+            System.out.println("FIXTURE impulse="+center+" native="+expected.hasScoredResults()
+                    +" PC2="+actual.hasScoredResults());
+        }
+    }
+
+    @Test public void discordantFragmentsSeparateMainPassFromPrealignment() {
+        var f = new AdmissionFixture(3,0,40,true);
+        for (var arm : List.of("native","native-prealignment","RT1","PC2")) {
+            var result = f.score(arm);
+            System.out.println("FIXTURE discordant "+arm+" "+(result.hasScoredResults()
+                    ? result.getGoodMSMSCandidates().get(0).getMSMS().getSpectrumIndex()+" corr="+result.getGoodMSMSCandidates().get(0).getAuxScores()[6]
+                    : "rejected"));
+            assertEquals(arm.equals("native") || arm.equals("PC2"),result.hasScoredResults());
+            if (result.hasScoredResults()) {
+                var winner=result.getGoodMSMSCandidates().get(0);
+                assertEquals(39,winner.getMSMS().getSpectrumIndex());
+                assertEquals(2,winner.getAuxScores()[6],0);
+            }
+        }
+    }
+
+    @Test public void missingMs1RemainsAnAssaySpecificDifference() {
+        var f = new AdmissionFixture(4,0,40,false);
+        f.ms1.clear();
+        var failure = assertThrows(edu.washington.gs.maccoss.encyclopedia.utils.EncyclopediaException.class,
+                () -> f.score("native"));
+        assertTrue(failure.getCause() instanceof ArrayIndexOutOfBoundsException);
+        var assay = f.score("PC2");
+        assertTrue(assay.hasScoredResults());
+        for (float value : assay.getGoodMSMSCandidates().get(0).getAuxScores()) assertTrue(Float.isFinite(value));
+    }
+
+    private static StripeFileInterface raw(AdmissionFixture fixture) {
+        return (StripeFileInterface) Proxy.newProxyInstance(AssayFeatureParityTest.class.getClassLoader(),
+                new Class<?>[]{StripeFileInterface.class}, (proxy, method, args) -> switch (method.getName()) {
+                    case "getPrecursors" -> new ArrayList<>(fixture.ms1);
+                    case "getOriginalFileName" -> "fixture.dia";
+                    default -> throw new AssertionError(method.getName());
+                });
+    }
+
+    private static AbstractScoringResult dispatch(AdmissionFixture f, AssayCandidateTracker tracker, PeakEvidenceWriter audit) {
+        var factory = new ContextEncyclopediaScoringFactory(f.p,null,tracker,raw(f));
+        factory.setEvidence(audit);
+        var queue = new LinkedBlockingQueue<AbstractScoringResult>();
+        factory.getScoringTask(factory.getLibraryScorer(null),new ArrayList<>(List.of(f.target,f.decoy)),f.scans,
+                f.range,1,new PrecursorScanMap(f.ms1),queue).call();
+        assertEquals(1,queue.size());
+        return queue.remove();
+    }
+
+    private static AssayCandidateTracker tracker(AdmissionFixture f, boolean trap) {
+        return new AssayCandidateTracker(List.of(new IsolationWindow("PEPTIDEK",500,(byte)2,100,180,trap)),f.p);
+    }
+
+    private static void restore(String key, String previous) {
+        if (previous==null) System.clearProperty(key); else System.setProperty(key,previous);
+    }
+
+    @Test public void bothPopulationsAndBothLabelsUseOrdinaryAdmissionAndOnlyAssaysRetry() {
+        String key="context.study.assay.arm";
+        String old=System.getProperty(key);
+        try {
+            for (var arm : List.of(StudyAssayPolicy.PC2,StudyAssayPolicy.PC3)) {
+                System.setProperty(key,arm.name());
+                for (int targets : new int[]{0,4}) for (int decoys : new int[]{0,4}) {
+                    var f = new AdmissionFixture(targets,decoys,40,false);
+                    var bg = dispatch(f,null,null);
+                    assertEquals(targets+decoys>0,bg.hasScoredResults());
+                    if (targets!=decoys) assertEquals(targets==0,bg.getEntry().isDecoy());
+                    for (boolean trap : new boolean[]{false,true}) {
+                        var tracker = tracker(f,trap);
+                        var result = dispatch(f,tracker,null);
+                        var row = tracker.rows().get(0);
+                        var target = tracker.evidence(row,f.target);
+                        var decoy = tracker.evidence(row,f.decoy);
+                        assertEquals(targets>0,target.searched());
+                        assertEquals(decoys>0,decoy.searched());
+                        assertEquals(arm.force && targets==0,target.forced());
+                        assertEquals(arm.force && decoys==0,decoy.forced());
+                        assertEquals(arm.force || targets+decoys>0,result.hasScoredResults());
+                        assertEquals(result.size(),(target.retained()?1:0)+(decoy.retained()?1:0));
+                        if (!arm.force && targets!=decoys) assertEquals(targets==0,result.getEntry().isDecoy());
+                        if (bg.hasScoredResults()) {
+                            assertEquals(bg.getEntry().isDecoy(),result.getEntry().isDecoy());
+                            assertEquals(bg.getScoredMSMS().getMSMS().getSpectrumIndex(),result.getScoredMSMS().getMSMS().getSpectrumIndex());
+                            assertArrayEquals(bg.getScoredMSMS().getAuxScores(),result.getScoredMSMS().getAuxScores(),0);
+                        }
+                        var detection=tracker.detection(row,null,81,arm);
+                        if (!target.scored()) assertEquals("NO_VALID_SEARCH_CANDIDATE",detection.reason());
+                        else assertEquals(!target.retained(),detection.reason().contains("TDC_LOSER"));
+                        if (!trap) System.out.println("FIXTURE "+arm+" ions="+targets+"/"+decoys+" winner="
+                                +(result.hasScoredResults() ? result.getEntry().isDecoy()?"decoy":"target" : "none")
+                                +" target="+detection.reason());
+                    }
+                }
+            }
+        } finally { restore(key,old); }
+    }
+
+    @Test public void missingOrInvalidAssignmentsCannotEnterCompetition() {
+        var f = new AdmissionFixture(4,0,40,false);
+        String key="context.study.assay.arm";
+        String old=System.setProperty(key,"PC2");
+        try {
+            var factory = new ContextEncyclopediaScoringFactory(f.p);
+            factory.requireStudyStrategy(EncyclopediaTwoDecoyStrategy.resolve(
+                    new MatchedDecoyAssessment(true,true,40,40,0,0),0));
+            for (var invalid : List.of(MatchedDecoyAssessment.unavailable(),
+                    new MatchedDecoyAssessment(true,true,40,39,0,1))) {
+                assertThrows(IllegalStateException.class, () -> factory.requireStudyStrategy(
+                        EncyclopediaTwoDecoyStrategy.resolve(invalid,0)));
+            }
+            var queue = new LinkedBlockingQueue<AbstractScoringResult>();
+            for (var entries : List.of(List.of(f.target),List.of(f.target,f.target),List.of(f.decoy,f.target))) {
+                assertThrows(IllegalStateException.class, () -> factory.getScoringTask(factory.getLibraryScorer(null),
+                        new ArrayList<>(entries),f.scans,f.range,1,new PrecursorScanMap(f.ms1),queue));
+            }
+            var assayFactory = new ContextEncyclopediaScoringFactory(f.p,null,tracker(f,false),raw(f));
+            assertThrows(IllegalStateException.class, () -> assayFactory.getScoringTask(assayFactory.getLibraryScorer(null),
+                    new ArrayList<>(List.of(f.target)),f.scans,f.range,1,new PrecursorScanMap(f.ms1),queue));
+            assertTrue(queue.isEmpty());
+        } finally { restore(key,old); }
+    }
+
+    @Test public void brokenDecoyAfterTargetScoringCannotAwardAWinOrNonDetection() {
+        String key="context.study.assay.arm";
+        String old=System.setProperty(key,"PC2");
+        try {
+            var f = new AdmissionFixture(4,0,40,false);
+            var tracker = tracker(f,false);
+            var row = tracker.rows().get(0);
+            var factory = new ContextEncyclopediaScoringFactory(f.p,null,tracker,raw(f));
+            var queue = new LinkedBlockingQueue<AbstractScoringResult>();
+            // The assigned decoy has no usable library ions. This differs from a valid spectrum with no matching peak.
+            var broken = new LibraryEntry("synthetic",new HashSet<>(),500,(byte)2,"WWWWWWWWWWK",1,140,1,
+                    new double[]{1},new float[]{1},Optional.empty(),f.p.getAAConstants()) {
+                @Override public boolean isDecoy() { return true; }
+            };
+            var worker = factory.getScoringTask(factory.getLibraryScorer(null),new ArrayList<>(List.of(f.target,broken)),
+                    f.scans,f.range,1,new PrecursorScanMap(f.ms1),queue);
+            Throwable cause = assertThrows(edu.washington.gs.maccoss.encyclopedia.utils.EncyclopediaException.class,worker::call);
+            while (cause.getCause()!=null) cause=cause.getCause();
+            assertTrue(cause.toString(),cause.getMessage().contains("No scoring ions for study entry WWWWWWWWWWK"));
+            assertTrue(queue.isEmpty());
+            assertFalse(tracker.evidence(row,f.target).retained());
+            assertThrows(IllegalStateException.class, () -> tracker.detection(row,null,81,StudyAssayPolicy.PC2));
+            assertEquals("NO_REFERENCE",tracker.detection(row,"NO_EXACT_REFERENCE",81,StudyAssayPolicy.PC2).status());
+            assertEquals("NO_APPLICABLE_MS2_SCANS",tracker.detection(row,null,0,StudyAssayPolicy.PC2).reason());
+        } finally { restore(key,old); }
+    }
+
+    @org.junit.Rule public org.junit.rules.TemporaryFolder folder = new org.junit.rules.TemporaryFolder();
+
+    @Test public void rejectedAndAcceptedDecisionsAreSeparateFromWinnerEvidence() throws Exception {
+        String arm="context.study.assay.arm", enabled="context.study.peakEvidence";
+        String old=System.setProperty(arm,"PC3"), prior=System.setProperty(enabled,"true");
+        var file=new java.io.File(folder.getRoot(),"fixture");
+        try {
+            var f = new AdmissionFixture(3,0,40,true);
+            try (var audit = new PeakEvidenceWriter(file)) {
+                audit.record(dispatch(f,tracker(f,true),audit),raw(f));
+                audit.record(dispatch(f,null,audit),raw(f));
+            }
+            try (var input = new java.util.zip.GZIPInputStream(java.nio.file.Files.newInputStream(
+                    java.nio.file.Path.of(file+".admission.tsv.gz")))) {
+                var lines = new String(input.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8).lines().skip(1)
+                        .map(line -> line.split("\t")).toList();
+                assertTrue(lines.stream().allMatch(r -> r[17].equals("PEPTIDEK")));
+                for (String row : List.of("0","1")) {
+                    assertTrue(lines.stream().anyMatch(r -> r[0].equals(row) && r[3].equals("1") && r[7].equals("39")
+                            && r[11].equals("2") && r[13].equals("false") && r[14].equals("3") && r[16].equals("true")));
+                    assertTrue(lines.stream().anyMatch(r -> r[0].equals(row) && r[3].equals("-1")
+                            && r[9].equals("ordinary") && r[16].equals("false")));
+                }
+                var retries=lines.stream().filter(r -> r[9].equals("fallback")).toList();
+                assertFalse(retries.isEmpty());
+                assertTrue(retries.stream().allMatch(r -> r[0].equals("1") && r[3].equals("-1")));
+            }
+        } finally { restore(arm,old); restore(enabled,prior); }
+    }
+
     @Test public void fullRunAssayAndBackgroundProduceIdenticalFeatures() {
         var p = SearchParameterParser.getDefaultParametersObject();
         var aa = p.getAAConstants();

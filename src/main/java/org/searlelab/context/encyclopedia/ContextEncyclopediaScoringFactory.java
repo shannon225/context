@@ -16,6 +16,7 @@ import edu.washington.gs.maccoss.encyclopedia.algorithms.AbstractLibraryScoringT
 import edu.washington.gs.maccoss.encyclopedia.algorithms.AbstractScoringResult;
 import edu.washington.gs.maccoss.encyclopedia.algorithms.PSMScorer;
 import edu.washington.gs.maccoss.encyclopedia.algorithms.library.EncyclopediaTwoScoringFactory;
+import edu.washington.gs.maccoss.encyclopedia.algorithms.library.EncyclopediaTwoDecoyStrategy;
 import edu.washington.gs.maccoss.encyclopedia.datastructures.LibraryEntry;
 import edu.washington.gs.maccoss.encyclopedia.datastructures.PrecursorScanMap;
 import edu.washington.gs.maccoss.encyclopedia.datastructures.SearchParameters;
@@ -96,7 +97,7 @@ public class ContextEncyclopediaScoringFactory extends EncyclopediaTwoScoringFac
                         + selected.size() + "\t" + scanIds);
                 tasks.add(new AssayScoringTask(scorer, entries, selected, precursorIsolationRange, dutyCycle,
                         selectedPrecursors, resultsQueue, parameters, assays, row,
-                        diagnosticWriter == null ? null : diagnosticWriter::accept, policy));
+                        diagnosticWriter == null ? null : diagnosticWriter::accept, policy, evidence));
 			}
 			return new AbstractLibraryScoringTask(scorer, entries, stripes, precursors, resultsQueue, parameters) {
 				@Override protected Nothing process() {
@@ -105,9 +106,10 @@ public class ContextEncyclopediaScoringFactory extends EncyclopediaTwoScoringFac
 				}
 			};
 		}
+		policy.requirePair(entries);
 		return new org.searlelab.context.encyclopedia.EncyclopediaTwoPointOneScoringTask(scorer, entries, stripes,
 				precursorIsolationRange, dutyCycle, precursors, resultsQueue, parameters,
-				diagnosticWriter == null ? null : diagnosticWriter::accept);
+				diagnosticWriter == null ? null : diagnosticWriter::accept, null, false, policy, null, evidence);
 	}
 
 	/** Caller owns the supplement; it is consulted only for missing assay references. */
@@ -125,7 +127,7 @@ public class ContextEncyclopediaScoringFactory extends EncyclopediaTwoScoringFac
 		if (assays == null) return;
 		var completed = new ArrayList<AssayCandidateTracker.Detection>();
 		PrecursorScanMap forcedPrecursors = null;
-		var strategy = edu.washington.gs.maccoss.encyclopedia.algorithms.library.EncyclopediaTwoDecoyStrategy.resolve(library, parameters);
+		var strategy = EncyclopediaTwoDecoyStrategy.resolve(library, parameters);
 
 		for (var row : assays.rows()) {
 			var window = row.window();
@@ -163,7 +165,7 @@ public class ContextEncyclopediaScoringFactory extends EncyclopediaTwoScoringFac
 				getScoringTask(scorer, entries, stripes, range, raw.getRanges().get(range).getAverageDutyCycle(),
 						forcedPrecursors, queue).call();
 			}
-			completed.add(assays.detection(row, problem, scans, policy.force));
+			completed.add(assays.detection(row, problem, scans, policy));
 		}
 		detections = java.util.List.copyOf(completed);
 	}
@@ -171,6 +173,13 @@ public class ContextEncyclopediaScoringFactory extends EncyclopediaTwoScoringFac
 	public java.util.List<AssayCandidateTracker.Detection> detections() {
 		if (detections == null) throw new IllegalStateException("Assay processing has not completed");
 		return detections;
+	}
+
+	void requireStudyStrategy(EncyclopediaTwoDecoyStrategy strategy) {
+		if (policy.nativeAdmission() && (!strategy.usesPredictedDecoys()
+				|| strategy.getAssessment().getAmbiguousTargetCount()!=0)) {
+			throw new IllegalStateException("Study admission requires unambiguous predicted search-decoy assignments");
+		}
 	}
 
 	public boolean hasAssays() { return assays != null; }

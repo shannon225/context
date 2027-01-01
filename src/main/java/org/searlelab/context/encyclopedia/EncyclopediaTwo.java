@@ -385,6 +385,7 @@ public class EncyclopediaTwo {
 		LibraryScoringFactory taskFactory=job.getTaskFactory();
 		SearchParameters parameters=taskFactory.getParameters();
 		EncyclopediaTwoDecoyStrategy decoyStrategy=EncyclopediaTwoDecoyStrategy.resolve(library, parameters);
+		if (taskFactory instanceof ContextEncyclopediaScoringFactory context) context.requireStudyStrategy(decoyStrategy);
 		MatchedDecoyAssessment assessment=decoyStrategy.getAssessment();
 		Logger.logLine("EncyclopeDIATwo decoy strategy: "+decoyStrategy.getMode()+" ("+decoyStrategy.getReason()
 				+"; mapped="+assessment.getUniquelyMappedTargetCount()+"/"+assessment.getTargetCount()

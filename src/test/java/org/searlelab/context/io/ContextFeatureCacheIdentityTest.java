@@ -18,6 +18,23 @@ import edu.washington.gs.maccoss.encyclopedia.filereaders.SearchParameterParser;
 public class ContextFeatureCacheIdentityTest {
 	@Rule public TemporaryFolder temporaryFolder = new TemporaryFolder();
 
+	@Test public void admissionAndFallbackHaveSeparateCacheIdentities() throws Exception {
+		File input = file("input", "same");
+		String key = "context.study.assay.arm";
+		String old = System.getProperty(key);
+		var identities = new java.util.HashSet<String>();
+		var p = SearchParameterParser.getDefaultParametersObject();
+		try {
+			for (String arm : java.util.List.of("RT1","RT2","RT3","PC2","PC3")) {
+				System.setProperty(key, arm);
+				assertTrue(arm, identities.add(ContextFeatureCacheIdentity.inputs(input, input, input, input,
+						p, ContextFeatureScorer.Options.defaults())));
+			}
+		} finally {
+			if (old == null) System.clearProperty(key); else System.setProperty(key, old);
+		}
+	}
+
 	@Test public void assayReuseRequiresUnchangedDetectionArtifactAndRejectsOldManifest() throws Exception {
 		File features = file("features.tsv", "id\n");
 		File sidecar = file("pairs.tsv", "id\n");
