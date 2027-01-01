@@ -19,7 +19,7 @@ public enum StudyAssayPolicy {
     public enum SearchScope { SCHEDULED, FULL_GRADIENT }
     public enum AdmissionRule { CORRELATED_FRAGMENTS, RAW_POSITIVE_FRAGMENTS }
 
-    public static final StudyAssayPolicy DEFAULT = FULL_GRADIENT_WITH_FORCED_EXTRACTION;
+    public static final StudyAssayPolicy DEFAULT = SCHEDULED_WITH_FORCED_EXTRACTION;
     private final String studyId;
     public final SearchScope searchScope;
     public final AdmissionRule admissionRule;
@@ -57,13 +57,19 @@ public enum StudyAssayPolicy {
     public static StudyAssayPolicy current() {
         return resolve(System.getProperty("context.study.assay.arm", DEFAULT.studyId));
     }
-    public Range bounds(IsolationWindow window) {
+
+    public Range extractionBounds(IsolationWindow window) {
+        // Bootstrap scoring uses no additional scans around the eligible peak centers.
+        return peakSelectionBounds(window);
+    }
+
+    public Range peakSelectionBounds(IsolationWindow window) {
         return searchScope == SearchScope.FULL_GRADIENT ? new Range(-Float.MAX_VALUE, Float.MAX_VALUE)
                 : new Range(window.getRtMin(), window.getRtMax());
     }
     public ArrayList<FragmentScan> select(List<FragmentScan> scans, IsolationWindow window) {
         var selected = new ArrayList<FragmentScan>();
-        Range bounds = bounds(window);
+        Range bounds = extractionBounds(window);
         for (FragmentScan scan : scans)
             if (bounds.contains(scan.getScanStartTime())) selected.add(scan);
         return selected;

@@ -58,7 +58,7 @@ public class EncyclopediaTwoPointOneScoringTask extends AbstractLibraryScoringTa
 	private final float dutyCycle;
 	private final Range precursorIsolationRange;
 	private final Consumer<java.util.List<ScoredPSM>> diagnosticSink;
-	private final Range assayWindow;
+	private final Range peakSelectionWindow;
 	private final boolean forcedPass;
 	private final StudyAssayPolicy policy;
 	private final AssayCandidateTracker.Row assayRow;
@@ -93,16 +93,16 @@ public class EncyclopediaTwoPointOneScoringTask extends AbstractLibraryScoringTa
 			ArrayList<FragmentScan> stripes, Range precursorIsolationRange, float dutyCycle,
 			PrecursorScanMap precursors, BlockingQueue<AbstractScoringResult> resultsQueue,
 			SearchParameters parameters, Consumer<java.util.List<ScoredPSM>> diagnosticSink,
-			Range assayWindow, boolean forcedPass) {
+			Range peakSelectionWindow, boolean forcedPass) {
 		this(scorer, entries, stripes, precursorIsolationRange, dutyCycle, precursors, resultsQueue,
-				parameters, diagnosticSink, assayWindow, forcedPass, StudyAssayPolicy.DEFAULT, null, null);
+				parameters, diagnosticSink, peakSelectionWindow, forcedPass, StudyAssayPolicy.DEFAULT, null, null);
 	}
 
 	public EncyclopediaTwoPointOneScoringTask(PSMScorer scorer, ArrayList<LibraryEntry> entries,
 			ArrayList<FragmentScan> stripes, Range precursorIsolationRange, float dutyCycle,
 			PrecursorScanMap precursors, BlockingQueue<AbstractScoringResult> resultsQueue,
 			SearchParameters parameters, Consumer<java.util.List<ScoredPSM>> diagnosticSink,
-			Range assayWindow, boolean forcedPass,
+			Range peakSelectionWindow, boolean forcedPass,
 			StudyAssayPolicy policy, AssayCandidateTracker.Row assayRow, PeakEvidenceWriter audit) {
 		super(scorer, entries, stripes, precursors, resultsQueue, parameters);
 		this.audit=audit;
@@ -111,9 +111,9 @@ public class EncyclopediaTwoPointOneScoringTask extends AbstractLibraryScoringTa
 		this.dutyCycle=dutyCycle;
 		this.precursorIsolationRange=new Range(precursorIsolationRange.getStart(), precursorIsolationRange.getStop());
 		this.diagnosticSink=diagnosticSink;
-		this.assayWindow=assayWindow;
+		this.peakSelectionWindow=peakSelectionWindow;
 		this.forcedPass=forcedPass;
-		if (assayWindow != null && (!Float.isFinite(dutyCycle) || dutyCycle <= 0)) {
+		if (peakSelectionWindow != null && (!Float.isFinite(dutyCycle) || dutyCycle <= 0)) {
 			throw new IllegalArgumentException("Assay scoring requires a finite positive duty cycle");
 		}
 	}
@@ -123,7 +123,14 @@ public class EncyclopediaTwoPointOneScoringTask extends AbstractLibraryScoringTa
 
 	@Override
 	protected Nothing process() {
-		if (super.stripes.size()==0) return Nothing.NOTHING;
+		// The factory preselects MS2 scans. Direct callers can supply an uncropped acquisition.
+		Range extractionWindow=assayRow==null ? peakSelectionWindow : policy.extractionBounds(assayRow.window());
+		ArrayList<FragmentScan> scans=super.stripes;
+		if (extractionWindow!=null && scans.stream().anyMatch(scan -> !extractionWindow.contains(scan.getScanStartTime()))) {
+			scans=new ArrayList<>(super.stripes);
+			scans.removeIf(scan -> !extractionWindow.contains(scan.getScanStartTime()));
+		}
+		if (scans.isEmpty()) return Nothing.NOTHING;
 		PeakEvidenceResult evidence=PeakEvidenceResult.enabled()?new PeakEvidenceResult(0):null;
 		TDCPeptideScoringResult result=evidence==null?new TDCPeptideScoringResult():evidence;
 		
@@ -214,7 +221,6 @@ public class EncyclopediaTwoPointOneScoringTask extends AbstractLibraryScoringTa
 			float[] predictedIsotopeDistribution=IsotopicDistributionCalculator.getIsotopeDistribution(entry.getPeptideModSeq(), parameters.getAAConstants());
 			predictedIsotopeDistribution=IsotopicDistributionCalculator.normalizeToMax(predictedIsotopeDistribution);
 			
-			ArrayList<FragmentScan> scans=super.stripes;
 			Signal signal=scoreChromatograms(scans, ions, predictedIntensities, correlation,
 					modificationSpecificIons, modIons, modPredictedIntensities, modCorrelation, movingAverageLength);
 			float[] primary=signal.scores();
@@ -222,20 +228,14 @@ public class EncyclopediaTwoPointOneScoringTask extends AbstractLibraryScoringTa
 			TFloatFloatHashMap map=new TFloatFloatHashMap();
 			for (int i=0; i<primary.length; i++) map.put(i, primary[i]);
 			EValueCalculator calculator=new EValueCalculator(map, 0f, 0.5f);
-			if (assayWindow != null && scans.stream().anyMatch(scan -> !assayWindow.contains(scan.getScanStartTime()))) {
-				scans=new ArrayList<>();
-				for (FragmentScan scan : super.stripes) {
-					if (assayWindow.contains(scan.getScanStartTime())) scans.add(scan);
-				}
-				if (scans.isEmpty()) continue;
-				signal=scoreChromatograms(scans, ions, predictedIntensities, correlation,
-						modificationSpecificIons, modIons, modPredictedIntensities, modCorrelation, movingAverageLength);
-				primary=signal.scores();
-			}
 			float[][] allSqrtIntensities=signal.intensities();
 			float[] retentionTimes=signal.times();
 			ArrayList<ScoredIndex> goodStripes=new ArrayList<>();
-			for (int i=0; i<primary.length; i++) goodStripes.add(new ScoredIndex(primary[i], i));
+			for (int i=0; i<primary.length; i++) {
+				if (peakSelectionWindow==null || peakSelectionWindow.contains(retentionTimes[i])) {
+					goodStripes.add(new ScoredIndex(primary[i], i));
+				}
+			}
 			Collections.sort(goodStripes);
 
 			float bestScore=-Float.MAX_VALUE;
@@ -335,9 +335,9 @@ public class EncyclopediaTwoPointOneScoringTask extends AbstractLibraryScoringTa
 							// zero outside peak
 							Peak[] peaks=precursors.getIsotopePacket(entry.getPrecursorMZ(), localRetentionTimes[j], entry.getPrecursorCharge(), parameters.getPrecursorTolerance());
 							// Assays can lack MS1 scans; keep zero precursor traces instead of indexing an empty packet.
-							if (assayWindow == null || peaks.length > PrecursorScanMap.monoisotopicIndex)
+							if (peakSelectionWindow == null || peaks.length > PrecursorScanMap.monoisotopicIndex)
 									precursor[j]=peaks[PrecursorScanMap.monoisotopicIndex].intensity;
-							if (assayWindow == null || peaks.length > PrecursorScanMap.plusOneIndex)
+							if (peakSelectionWindow == null || peaks.length > PrecursorScanMap.plusOneIndex)
 									precursorPlusOne[j]=peaks[PrecursorScanMap.plusOneIndex].intensity;
 						}
 					}
@@ -403,17 +403,17 @@ public class EncyclopediaTwoPointOneScoringTask extends AbstractLibraryScoringTa
 						}
 					}
 					
-					if (assayWindow != null || policy.admissionRule == AdmissionRule.RAW_POSITIVE_FRAGMENTS) {
+					if (peakSelectionWindow != null || policy.admissionRule == AdmissionRule.RAW_POSITIVE_FRAGMENTS) {
 						for (float value : auxScoreArray) {
 							if (!Float.isFinite(value)) throw new IllegalStateException(
-									"Nonfinite " + (assayWindow == null ? "background" : "assay") + " feature for " + entry.getPeptideModSeq() + " at " + stripe.getScanStartTime());
+									"Nonfinite " + (peakSelectionWindow == null ? "background" : "assay") + " feature for " + entry.getPeptideModSeq() + " at " + stripe.getScanStartTime());
 						}
 					}
 					if (bestStripe==null || score > bestScore) {
 						bestStripe=stripe;
-						if (evidence!=null && assayWindow!=null && forcedPass)
+						if (evidence!=null && peakSelectionWindow!=null && forcedPass)
 							bestPeak=PeakEvidenceResult.capture(data, localRetentionTimes, scans, index, lowerWindow,
-								signal.extracted(), signal.processed(), precursorIsolationRange, true, assayWindow!=null, ions, kept, chromatogramList, parameters);
+								signal.extracted(), signal.processed(), precursorIsolationRange, true, peakSelectionWindow!=null, ions, kept, chromatogramList, parameters);
 						bestAuxScores=auxScoreArray;
 						bestScore=score;
 						bestDeltaPrecursor=deltaPrecursorMass;
@@ -455,7 +455,7 @@ public class EncyclopediaTwoPointOneScoringTask extends AbstractLibraryScoringTa
 					}
 					result.addStripe(entry, score, auxScoreArray, deltaPrecursorMass, deltaFragmentMass, stripe);
 					if (evidence!=null) evidence.attach(PeakEvidenceResult.capture(data, localRetentionTimes, scans, index, lowerWindow,
-								signal.extracted(), signal.processed(), precursorIsolationRange, false, assayWindow!=null, ions, kept, chromatogramList, parameters));
+								signal.extracted(), signal.processed(), precursorIsolationRange, false, peakSelectionWindow!=null, ions, kept, chromatogramList, parameters));
 					if (identifiedPeaks>peaksKept) {
 						// keep N+1 peaks
 						break;
@@ -466,7 +466,7 @@ public class EncyclopediaTwoPointOneScoringTask extends AbstractLibraryScoringTa
 			
 			if (policy.admissionRule == AdmissionRule.RAW_POSITIVE_FRAGMENTS && consideredPeaks==0) throw new IllegalStateException(
 					"No admission decision for study entry " + entry.getPeptideModSeq());
-			if (assayWindow != null && forcedPass && identifiedPeaks == 0 && bestStripe != null) {
+			if (peakSelectionWindow != null && forcedPass && identifiedPeaks == 0 && bestStripe != null) {
 				result.addStripe(entry, bestScore, bestAuxScores, bestDeltaPrecursor, bestDeltaFragment, bestStripe);
 				if (evidence!=null) evidence.attach(bestPeak);
 			}

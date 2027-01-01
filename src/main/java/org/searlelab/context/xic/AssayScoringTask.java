@@ -57,7 +57,7 @@ public final class AssayScoringTask extends AbstractLibraryScoringTask {
 	}
 
 	@Override protected Nothing process() {
-		if (policy.admissionRule == AdmissionRule.RAW_POSITIVE_FRAGMENTS && stripes.isEmpty()) return Nothing.NOTHING;
+		if (stripes.isEmpty()) return Nothing.NOTHING;
 		var candidates = new ArrayList<ScoredPSM>();
 		var observedPeaks = new java.util.IdentityHashMap<ScoredPSM, PeakEvidenceResult.Peak>();
 		score(entries, false, candidates, observedPeaks);
@@ -89,7 +89,7 @@ public final class AssayScoringTask extends AbstractLibraryScoringTask {
 				queue, parameters, observed -> {
 					tracker.scored(row, observed, forcedPass);
 					candidates.addAll(observed);
-				}, policy.bounds(row.window()), forcedPass, policy, row, audit).call();
+				}, policy.peakSelectionBounds(row.window()), forcedPass, policy, row, audit).call();
 		var completed = queue.poll();
 		if (policy.admissionRule == AdmissionRule.RAW_POSITIVE_FRAGMENTS && completed == null)
 			throw new IllegalStateException("Incomplete study scoring for assay row " + row.number());

@@ -86,8 +86,9 @@ public class ContextEncyclopediaScoringFactory extends EncyclopediaTwoScoringFac
                 var selectedPrecursors = precursors;
                 if (scheduled) {
                     try {
-                        var ms1 = raw.getPrecursors(window.getRtMin(), window.getRtMax());
-                        ms1.removeIf(scan -> !policy.bounds(window).contains(scan.getScanStartTime()));
+                        var extraction = policy.extractionBounds(window);
+                        var ms1 = raw.getPrecursors(extraction.getStart(), extraction.getStop());
+                        ms1.removeIf(scan -> !extraction.contains(scan.getScanStartTime()));
                         selectedPrecursors = new PrecursorScanMap(ms1);
                     } catch (java.io.IOException | java.sql.SQLException | java.util.zip.DataFormatException e) {
                         throw new IllegalStateException("Cannot read scheduled precursors for row " + row.number(), e);
@@ -164,7 +165,9 @@ public class ContextEncyclopediaScoringFactory extends EncyclopediaTwoScoringFac
 				selections.accept(new EncyclopediaTwo.SearchSelection(reference, java.util.List.copyOf(entries), strategy.getMode()));
 				var stripes = raw.getStripes(range.getMiddle(), -Float.MAX_VALUE, Float.MAX_VALUE, EncyclopediaTwo.useSqrt);
 				Collections.sort(stripes);
-				if (forcedPrecursors == null) forcedPrecursors = new PrecursorScanMap(raw.getPrecursors(-Float.MAX_VALUE, Float.MAX_VALUE));
+				if (policy.searchScope == SearchScope.FULL_GRADIENT && forcedPrecursors == null) {
+					forcedPrecursors = new PrecursorScanMap(raw.getPrecursors(-Float.MAX_VALUE, Float.MAX_VALUE));
+				}
 				getScoringTask(scorer, entries, stripes, range, raw.getRanges().get(range).getAverageDutyCycle(),
 						forcedPrecursors, queue).call();
 			}

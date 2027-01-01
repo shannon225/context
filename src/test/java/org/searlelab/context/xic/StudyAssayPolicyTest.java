@@ -29,11 +29,11 @@ public class StudyAssayPolicyTest {
         assertSame(StudyAssayPolicy.FULL_GRADIENT_WITH_FORCED_EXTRACTION, StudyAssayPolicy.resolve("RT3"));
     }
 
-    @Test public void unsetStudyArmPreservesFullGradientDefault() {
+    @Test public void unsetStudyArmUsesScheduledForcedExtraction() {
         String key = "context.study.assay.arm";
         String old = System.clearProperty(key);
         try {
-            assertSame(StudyAssayPolicy.FULL_GRADIENT_WITH_FORCED_EXTRACTION, StudyAssayPolicy.current());
+            assertSame(StudyAssayPolicy.SCHEDULED_WITH_FORCED_EXTRACTION, StudyAssayPolicy.current());
         } finally {
             if (old != null) System.setProperty(key, old);
         }

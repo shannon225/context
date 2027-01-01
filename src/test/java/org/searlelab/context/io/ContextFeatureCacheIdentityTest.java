@@ -25,10 +25,15 @@ public class ContextFeatureCacheIdentityTest {
 		var identities = new java.util.HashSet<String>();
 		var p = SearchParameterParser.getDefaultParametersObject();
 		try {
+			System.clearProperty(key);
+			String defaultIdentity = ContextFeatureCacheIdentity.inputs(input, input, input, input,
+					p, ContextFeatureScorer.Options.defaults());
 			for (String arm : java.util.List.of("RT1","RT2","RT3","PC2","PC3")) {
 				System.setProperty(key, arm);
-				assertTrue(arm, identities.add(ContextFeatureCacheIdentity.inputs(input, input, input, input,
-						p, ContextFeatureScorer.Options.defaults())));
+				String identity = ContextFeatureCacheIdentity.inputs(input, input, input, input,
+						p, ContextFeatureScorer.Options.defaults());
+				assertTrue(arm, identities.add(identity));
+				assertEquals(arm, "RT2".equals(arm), defaultIdentity.equals(identity));
 			}
 		} finally {
 			if (old == null) System.clearProperty(key); else System.setProperty(key, old);

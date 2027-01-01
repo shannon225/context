@@ -366,8 +366,10 @@ is never overwritten by the CLI.
 Raw assay processing also writes `<baseName>_assay.detections.tsv`, preserving the effective assay’s
 columns and row order and appending `DetectionStatus` and `DetectionReason`. `DETECTED` means the
 assay target was successfully scored before target–decoy competition; it does not mean a confident
-identification or a retained target winner. `NOT_DETECTED` means there were no applicable MS2 scans
-anywhere in the acquired gradient, and `NO_REFERENCE` means no usable exact reference was available.
+identification or a retained target winner. With forced extraction enabled, `NOT_DETECTED` means
+there were no applicable MS2 scans in the selected interval. Without forced extraction it can
+also mean no valid candidate passed the search criteria. `NO_REFERENCE` means no usable exact
+reference was available.
 Processing errors fail the run rather than becoming a detection label. An assay peptide absent
 from both the source-library precursor catalog and supplied FASTA causes an explicit error with
 its row, sequence and charge; Context does not invent a protein assignment.
@@ -376,10 +378,18 @@ store and kept in a separate assay-only cache; the shared background library and
 are unchanged. Unsupported or individually failed predictions receive a specific `NO_REFERENCE`
 reason. Predictor initialization or invalid cache/library state remains a run error. A supplement
 that conflicts with existing target/search-decoy identities is rejected instead of changing the
-run's decoy strategy. Target and matched-search-decoy
-candidates are searched and, when still unscored, force-scored across the full acquired gradient.
-Original assay RT schedules remain reporting/QC metadata; full-run E-value statistics remain in use.
-A candidate that lost competition is not forced again.
+run's decoy strategy.
+
+This experimental checkout defaults to scheduled scoring with forced extraction (`RT2`).
+For each reference row, the scheduled start and end times are inclusive. They bound both the
+MS1 and MS2 scans used for chromatogram extraction and the eligible peak centers. E-values
+use the selected scans. Transition refinement determines integration boundaries from the
+measured signal. Background searches keep their existing scan coverage.
+
+The target and its matched search decoy use the same schedule. Only a missing candidate gets
+a second pass, using the same scans before competition. Losing competition never triggers a retry.
+To replay a study arm, put `-Dcontext.study.assay.arm=RT3` before `-jar` for full-gradient
+scoring with forced extraction or use `RT1` for scheduled scoring without forced extraction.
 The unique bootstrapper-notation workaround retains canonical library identities and rejects ambiguous
 matches; it does not fix the bootstrapper’s modification export notation.
 
@@ -400,11 +410,11 @@ confidence. The Java writer accepts optional peak boundaries from a caller; the 
 does not infer scored peak boundaries. This entry point is never invoked automatically by scoring.
 
 Existing raw feature caches require a matching pair sidecar, detection report and SHA-256 manifest.
-Full-gradient processing has a new run-level identity: scheduled-window caches cannot be reused as
-full-gradient completion. Use a fresh output location to rerun from raw data; compatible shared
+The default uses the same cache identity as explicit `RT2`. Full-gradient caches require explicit
+`RT3`. Use a fresh output location to rerun from raw data. Compatible shared
 prediction libraries remain reusable. `--allow-legacy-features` does not bypass raw assay coverage
 requirements. Direct feature partitioning matches modified sequence and charge regardless of RT,
-but does not reconstruct missing candidates or establish full-gradient detection coverage.
+but does not reconstruct missing candidates or establish raw assay detection coverage.
 An interrupted
 Context scoring attempt is marked while it runs; on retry, Context preserves its incomplete
 outputs, including detection reports and partial partitions for assay runs, in a nearby `.failed-*` directory before generating

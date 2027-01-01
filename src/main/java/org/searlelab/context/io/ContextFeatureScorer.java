@@ -268,7 +268,7 @@ public class ContextFeatureScorer {
 			boolean capturePeaks = org.searlelab.context.encyclopedia.PeakEvidenceResult.enabled();
 			if (reuse && capturePeaks) throw new IOException("Peak evidence requires a fresh output directory");
 			if (reuse && options.allowLegacyFeatures() && !pairSidecar.exists() && !identityManifest.exists()) {
-				throw new IOException("Legacy features cannot establish full-gradient assay detection coverage; "
+				throw new IOException("Legacy features cannot establish assay detection coverage; "
 						+ "rerun from raw data in a fresh output location.");
 			} else {
 				if (reuse) ContextFeatureCacheIdentity.requireCompanions(identityManifest, featuresToSplit, pairSidecar);
@@ -364,7 +364,7 @@ public class ContextFeatureScorer {
 
 	// Partition on an already generated feature file
 	public static ArrayList<ScoredFeature> partitionFeatures(File featuresToSplit, SearchParameters params, String baseName, File effectiveMassList) throws IOException { 
-		Logger.logLine("Partitioning existing features only; full-gradient assay detection coverage requires a raw-data rerun.");
+		Logger.logLine("Partitioning existing features only; assay detection coverage requires a raw-data rerun.");
 		return partitionFeatures(featuresToSplit, params, baseName, effectiveMassList, null);
 	}
 

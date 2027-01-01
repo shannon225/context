@@ -48,6 +48,18 @@ public class AssayCandidateTrackerTest {
 	}
 
 	@Test public void forcedLoserIsScoredAndRepeatedAcquisitionRangeDoesNotGiveAnotherChance() {
+		String key = "context.study.assay.arm";
+		String old = System.clearProperty(key);
+		try {
+			checkForcedLoser(100);
+			System.setProperty(key, "RT3");
+			checkForcedLoser(200);
+		} finally {
+			if (old == null) System.clearProperty(key); else System.setProperty(key, old);
+		}
+	}
+
+	private void checkForcedLoser(int start) {
 		var p = SearchParameterParser.getDefaultParametersObject();
 		var aa = p.getAAConstants();
 		double mass = PeptideUtils.getPeptideModel("PEPTIDEK", aa).getPrimaryIonObjects(p.getFragType(), (byte) 2, true)[3].getMass();
@@ -64,7 +76,7 @@ public class AssayCandidateTrackerTest {
 					if (method.getName().equals("getPrecursors")) return new ArrayList<>();
 					throw new AssertionError(method.getName());
 				});
-		var tracker = new AssayCandidateTracker(List.of(new IsolationWindow("PEPTIDEK", 500, (byte) 2, 200, 202, true)), p);
+		var tracker = new AssayCandidateTracker(List.of(new IsolationWindow("PEPTIDEK", 500, (byte) 2, start, start + 2, true)), p);
 		var factory = new ContextEncyclopediaScoringFactory(p, null, tracker, raw);
 		var queue = new LinkedBlockingQueue<AbstractScoringResult>();
 		var precursorMap = new PrecursorScanMap(new ArrayList<>());
@@ -73,8 +85,9 @@ public class AssayCandidateTrackerTest {
 		var result = (TDCPeptideScoringResult) queue.peek();
 		assertEquals(1, result.getGoodMSMSCandidates().size());
 		var row = tracker.rows().get(0);
-		assertEquals(200, row.window().getRtMin(), 0);
-		assertTrue(result.getGoodMSMSCandidates().get(0).getMSMS().getScanStartTime() < row.window().getRtMin());
+		float rt = result.getGoodMSMSCandidates().get(0).getMSMS().getScanStartTime();
+		assertTrue(rt >= 100 && rt <= 102);
+		assertEquals(start == 200, rt < row.window().getRtMin());
 		assertTrue(tracker.evidence(row, target).scored());
 		assertTrue(tracker.evidence(row, decoy).scored());
 		assertEquals("DETECTED", tracker.detection(row, null, 3).status());

@@ -11,6 +11,8 @@ import java.util.concurrent.LinkedBlockingQueue;
 import org.junit.Test;
 import org.searlelab.msrawjava.model.FragmentScan;
 import org.searlelab.msrawjava.model.Range;
+import org.searlelab.msrawjava.model.Spectrum;
+import edu.washington.gs.maccoss.encyclopedia.utils.Pair;
 import edu.washington.gs.maccoss.encyclopedia.algorithms.AbstractScoringResult;
 import edu.washington.gs.maccoss.encyclopedia.algorithms.ScoredPSM;
 import edu.washington.gs.maccoss.encyclopedia.algorithms.library.EncyclopediaTwoScoringFactory;
@@ -37,23 +39,21 @@ public class AssayWindowScoringTest {
 		}
 	}
 
-	@Test public void outsideSignalDoesNotChangeLocalFeatures() {
-		var quiet = score(9, 3, false, 0).get(0);
-		var interference = score(9, 3, false, 100000).get(0);
-		assertEquals(quiet.getMSMS().getScanStartTime(), interference.getMSMS().getScanStartTime(), 0);
-		float[] expected = quiet.getAuxScores(), actual = interference.getAuxScores();
-		assertEquals(expected.length, actual.length);
-		for (int i = 0; i < expected.length; i++) {
-			// E-value deliberately retains full-run statistics; all local features must be invariant.
-			if (i != 1) assertEquals("Local feature " + i, expected[i], actual[i], 1e-6f);
+	@Test public void outsideSignalCannotChangeWinnerOrAnyFeatureIncludingEValue() {
+		var cropped = score(9, 3, false, 0, false).get(0);
+		for (float outside : new float[]{0, 100000}) {
+			var mixed = score(9, 3, false, outside).get(0);
+			assertEquals(cropped.getMSMS().getSpectrumIndex(), mixed.getMSMS().getSpectrumIndex());
+			assertEquals(cropped.getPrimaryScore(), mixed.getPrimaryScore(), 0);
+			assertArrayEquals(cropped.getAuxScores(), mixed.getAuxScores(), 0);
 		}
 	}
 
 	private List<ScoredPSM> score(int points, int fragments, boolean zero, float outside) {
-		return score(points, fragments, zero, outside, 100);
+		return score(points, fragments, zero, outside, true);
 	}
 
-	private List<ScoredPSM> score(int points, int fragments, boolean zero, float outside, int start) {
+	private List<ScoredPSM> score(int points, int fragments, boolean zero, float outside, boolean includeFlanks) {
 		var p = SearchParameterParser.getDefaultParametersObject();
 		var aa = p.getAAConstants();
 		var allIons = PeptideUtils.getPeptideModel("PEPTIDEK", aa).getPrimaryIonObjects(p.getFragType(), (byte) 2, true);
@@ -65,6 +65,7 @@ public class AssayWindowScoringTest {
 				(byte) 2, "PEPTIDEK", 1, 100, 1, masses, intensities, Optional.of(1f), aa);
 		var scans = new ArrayList<FragmentScan>();
 		for (int i = -1; i <= points; i++) {
+			if (!includeFlanks && (i < 0 || i == points)) continue;
 			float[] signal = new float[fragments];
 			for (int j = 0; j < fragments; j++) signal[j] = i < 0 || i == points ? outside
 					: zero ? 0 : (float) Math.exp(-Math.pow(i - points / 2, 2) / 4) * (j + 1) * 10;
@@ -77,7 +78,13 @@ public class AssayWindowScoringTest {
 				new ArrayList<>(List.of(entry)), scans, new Range((float) entry.getPrecursorMZ() - 1,
 				(float) entry.getPrecursorMZ() + 1), 1, new PrecursorScanMap(new ArrayList<>()),
 				new LinkedBlockingQueue<AbstractScoringResult>(), p, observed::addAll,
-				new Range(start, 100 + points - 1), true).call();
+				new Range(100, 100 + points - 1), true) {
+			@Override public Pair<double[], float[]> extract(Spectrum spectrum, FragmentIon[] ions) {
+				float rt = ((FragmentScan) spectrum).getScanStartTime();
+				assertTrue("Extracted outside schedule at " + rt, rt >= 100 && rt < 100 + points);
+				return super.extract(spectrum, ions);
+			}
+		}.call();
 		return observed;
 	}
 }

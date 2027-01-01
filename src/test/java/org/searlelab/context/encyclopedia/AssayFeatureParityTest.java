@@ -187,6 +187,70 @@ public class AssayFeatureParityTest {
         if (previous==null) System.clearProperty(key); else System.setProperty(key,previous);
     }
 
+    @Test public void narrowerPeakSelectionRestrictsCentersWithoutCroppingExtraction() {
+        // Exercise the two gates independently. The bootstrap policy gives them identical bounds.
+        var f = new AdmissionFixture(4,0,40,false);
+        var row = tracker(f,false).rows().get(0);
+        var observed = new ArrayList<ScoredPSM>();
+        var extracted = new HashSet<Float>();
+        new EncyclopediaTwoPointOneScoringTask(f.nativeFactory.getLibraryScorer(null),
+                new ArrayList<>(List.of(f.target)),f.scans,f.range,1,new PrecursorScanMap(f.ms1),
+                new LinkedBlockingQueue<>(),f.p,observed::addAll,new Range(120,120),true,
+                StudyAssayPolicy.SCHEDULED_WITH_FORCED_EXTRACTION,row,null) {
+            @Override public edu.washington.gs.maccoss.encyclopedia.utils.Pair<double[],float[]> extract(
+                    org.searlelab.msrawjava.model.Spectrum spectrum, FragmentIon[] ions) {
+                extracted.add(((FragmentScan)spectrum).getScanStartTime());
+                return super.extract(spectrum,ions);
+            }
+        }.call();
+        assertEquals(81,extracted.size());
+        assertEquals(1,observed.size());
+        assertEquals(120,observed.get(0).getMSMS().getScanStartTime(),0);
+    }
+
+    @Test public void scheduledSearchAndRetryMatchCroppedInputWhileBackgroundKeepsThePeak() {
+        String key = "context.study.assay.arm";
+        String old = System.clearProperty(key);
+        try {
+            var window = new IsolationWindow("PEPTIDEK",500,(byte)2,100,150,false);
+            for (int ions : new int[]{1,4}) {
+                // Weak in-window peak at 125 s, stronger eight-ion peak at 165 s.
+                var f = new AdmissionFixture(8,0,65,false);
+                var local = new AdmissionFixture(ions,0,25,false);
+                for (int i=0; i<=50; i++) {
+                    f.scans.set(i,local.scans.get(i));
+                    f.ms1.set(i,local.ms1.get(i));
+                }
+                var scheduled = new AssayCandidateTracker(List.of(window),f.p);
+                var winner = dispatch(f,scheduled,null).getScoredMSMS();
+                var row = scheduled.rows().get(0);
+                assertTrue(winner.getMSMS().getScanStartTime() <= window.getRtMax());
+                assertTrue(scheduled.evidence(row,f.decoy).forced());
+                assertEquals(ions == 1,scheduled.evidence(row,f.target).forced());
+                assertEquals(ions == 4,scheduled.evidence(row,f.target).searched());
+                if (ions == 4) {
+                    assertTrue(scheduled.evidence(row,f.target).retained());
+                    assertEquals(125,winner.getMSMS().getScanStartTime(),0);
+                    var bg = dispatch(f,null,null).getScoredMSMS();
+                    assertTrue(bg.getMSMS().getScanStartTime() > window.getRtMax());
+                }
+                System.setProperty(key,"RT3");
+                var full = dispatch(f,new AssayCandidateTracker(List.of(window),f.p),null).getScoredMSMS();
+                assertEquals(165,full.getMSMS().getScanStartTime(),0);
+                System.clearProperty(key);
+                f.scans.removeIf(scan -> scan.getScanStartTime() > window.getRtMax());
+                f.ms1.removeIf(scan -> scan.getScanStartTime() > window.getRtMax());
+                var cropped = dispatch(f,new AssayCandidateTracker(List.of(window),f.p),null).getScoredMSMS();
+                assertEquals(cropped.getLibraryEntry().isDecoy(),winner.getLibraryEntry().isDecoy());
+                assertEquals(cropped.getMSMS().getSpectrumIndex(),winner.getMSMS().getSpectrumIndex());
+                assertEquals(cropped.getPrimaryScore(),winner.getPrimaryScore(),0);
+                assertArrayEquals(cropped.getAuxScores(),winner.getAuxScores(),0);
+                System.out.println("SCHEDULED ions="+ions+" winnerRT="+winner.getMSMS().getScanStartTime()
+                        +" fullRT="+full.getMSMS().getScanStartTime()+" target="+scheduled.evidence(row,f.target));
+            }
+        } finally { restore(key,old); }
+    }
+
     @Test public void bothPopulationsAndBothLabelsUseOrdinaryAdmissionAndOnlyAssaysRetry() {
         String key="context.study.assay.arm";
         String old=System.getProperty(key);
@@ -409,7 +473,8 @@ public class AssayFeatureParityTest {
             var queue = new LinkedBlockingQueue<AbstractScoringResult>();
             new org.searlelab.context.xic.AssayScoringTask(new EncyclopediaTwoScoringFactory(p).getLibraryScorer(null),
                     new ArrayList<>(List.of(target, decoy)), scans, new Range(499, 501), 1,
-                    new PrecursorScanMap(new ArrayList<>()), queue, p, tracker, row, null).call();
+                    new PrecursorScanMap(new ArrayList<>()), queue, p, tracker, row, null,
+                    StudyAssayPolicy.FULL_GRADIENT_WITH_FORCED_EXTRACTION).call();
             assertTrue("Expected normally gated candidate: " + targetSearched, tracker.evidence(row, searched).searched());
             assertFalse("Searched candidates must not be forced again", tracker.evidence(row, searched).forced());
             assertTrue("Expected missing counterpart to be forced: " + targetSearched, tracker.evidence(row, forced).forced());
@@ -446,7 +511,15 @@ public class AssayFeatureParityTest {
         }
     }
 
-    @Test public void factoryUsesProcessingRangeWithoutReloadingOverlappingWindows() {
+    @Test public void fullGradientReusesProcessingRangeWithoutReloadingOverlappingWindows() {
+        String key = "context.study.assay.arm";
+        String old = System.setProperty(key, "RT3");
+        try {
+            checkFullGradientProcessingRange();
+        } finally { restore(key,old); }
+    }
+
+    private void checkFullGradientProcessingRange() {
         var p = SearchParameterParser.getDefaultParametersObject();
         var aa = p.getAAConstants();
         double mass = PeptideUtils.getPeptideModel("PEPTIDEK", aa)

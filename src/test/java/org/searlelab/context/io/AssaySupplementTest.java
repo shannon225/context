@@ -98,11 +98,26 @@ public class AssaySupplementTest {
                 assertEquals("preserve this output", Files.readString(existing));
                 Files.delete(existing);
             }
-            ContextFeatureScorer.scoreFeaturesForContext(sharedFile, raw, fasta, base, assayFile.getAbsolutePath(), 0,
-                    new ContextFeatureScorer.Options(27, (byte) 2, true, false, false, storeDir, false));
-            String report = Files.readString(new File(base + "_assay.detections.tsv").toPath());
-            assertFalse(report, report.contains("NO_REFERENCE"));
-            assertTrue(report, report.contains("\tDETECTED\t"));
+            // At m/z 464.735 the fixture contains 0 scans at 9–11 min, 25 at 19–21 min and 50 overall.
+            File overlapping = temp.newFile("overlapping_assay.txt");
+            Files.writeString(overlapping.toPath(), Files.readString(assayFile.toPath()).replace("\t10\t2\t", "\t20\t2\t"));
+            String key = "context.study.assay.arm";
+            String previous = System.clearProperty(key);
+            try {
+                for (String mode : List.of("outside", "inside", "RT3")) {
+                    if (mode.equals("RT3")) System.setProperty(key, mode);
+                    File schedule = mode.equals("inside") ? overlapping : assayFile;
+                    String output = mode.equals("outside") ? base : base + "-" + mode;
+                    ContextFeatureScorer.scoreFeaturesForContext(sharedFile, raw, fasta, output, schedule.getAbsolutePath(), 0,
+                            new ContextFeatureScorer.Options(27, (byte) 2, true, false, false, storeDir, false));
+                    String report = Files.readString(new File(output + "_assay.detections.tsv").toPath());
+                    assertFalse(report, report.contains("NO_REFERENCE"));
+                    assertTrue(report, report.contains(mode.equals("outside")
+                            ? "\tNOT_DETECTED\tNO_APPLICABLE_MS2_SCANS" : "\tDETECTED\t"));
+                }
+            } finally {
+                if (previous == null) System.clearProperty(key); else System.setProperty(key, previous);
+            }
             assertEquals(hash, ContextFeatureCacheIdentity.artifact(sharedFile));
             for (int charge : new int[] {2, 100}) {
                 File emptyAssay = temp.newFile("empty-" + charge + "_assay.txt");
